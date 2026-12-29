@@ -1,0 +1,14 @@
+route:
+  receiver: log-webhook
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  # Free option used in this demo: a local webhook receiver that writes alerts as JSON logs.
+  # In a real setup this would be Slack/Telegram/PagerDuty (see docs/runbooks/incident-response.md).
+  - name: log-webhook
+    webhook_configs:
+      - url: http://alert-receiver:9000/alert
+        send_resolved: true

@@ -1,0 +1,59 @@
+{
+  "run_at": "2026-12-29 19:21:26 UTC",
+  "results": [
+    {
+      "id": "F-01",
+      "check": "Cross-user job access (IDOR) on GET /api/jobs/{id}",
+      "result": "FAIL",
+      "evidence": "bob -> alice's job: HTTP 200 and response contains alice's prompt"
+    },
+    {
+      "id": "F-02",
+      "check": "Non-admin can call GET /api/admin/users",
+      "result": "FAIL",
+      "evidence": "alice (role=user): HTTP 200, 54 user records returned"
+    },
+    {
+      "id": "F-02b",
+      "check": "Admin can still call admin endpoint",
+      "result": "PASS",
+      "evidence": "admin: HTTP 200"
+    },
+    {
+      "id": "F-03",
+      "check": "Frontend bundle exposes secrets, internal endpoints or business rules",
+      "result": "FAIL",
+      "evidence": "{\"internal hostname\": [\"http://api:8000\"], \"debug/secret key\": [\"dbg-7f3a9c21\", \"debugKey\"], \"proprietary prompt / business rule\": [\"Hidden scoring rule\", \"promptTemplate\"]}"
+    },
+    {
+      "id": "F-04",
+      "check": "DB: RLS on tenant tables and API uses a non-superuser role",
+      "result": "FAIL",
+      "evidence": "RLS: credit_ledger=false, jobs=false, users=false; API connects as: postgres super=true bypassrls=true"
+    },
+    {
+      "id": "F-05",
+      "check": "High-rate automated access is throttled",
+      "result": "FAIL",
+      "evidence": "300 requests in 1.5s -> status counts {200: 300}"
+    },
+    {
+      "id": "F-06",
+      "check": "Repeated bad tokens are throttled",
+      "result": "FAIL",
+      "evidence": "60 bad tokens -> {401: 60}"
+    },
+    {
+      "id": "F-07",
+      "check": "Security headers on frontend",
+      "result": "FAIL",
+      "evidence": "missing: content-security-policy, x-frame-options, x-content-type-options, referrer-policy"
+    },
+    {
+      "id": "F-08",
+      "check": "Server version not disclosed",
+      "result": "FAIL",
+      "evidence": "Server: nginx/1.27.5"
+    }
+  ]
+}

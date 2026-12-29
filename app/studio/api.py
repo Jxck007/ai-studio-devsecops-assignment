@@ -1,0 +1,213 @@
+import hashlib
+import logging
+import os
+import time
+import uuid
+
+import redis
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import BaseModel, Field
+from rq import Queue, Retry, Worker
+
+from . import credits, metrics
+from .db import tx
+from .logging_conf import job_id_var, log, request_id_var, setup
+
+logger = setup("api")
+
+REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+QUEUE_NAME = "generation"
+GENERATION_COST = int(os.getenv("GENERATION_COST", "10"))
+JOB_TIMEOUT = int(os.getenv("JOB_TIMEOUT_SECONDS", "300"))
+
+redis_conn = redis.from_url(REDIS_URL)
+queue = Queue(QUEUE_NAME, connection=redis_conn)
+metrics.register_queue_collector(redis_conn, QUEUE_NAME)
+
+app = FastAPI(title="AI content studio (demo)", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def route_template(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "path", "unmatched")
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    rid = request.headers.get("x-request-id") or str(uuid.uuid4())
+    request_id_var.set(rid)
+    job_id_var.set(None)
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+    except Exception:
+        log(logger, logging.ERROR, "unhandled error", path=request.url.path)
+        response = JSONResponse({"error": "internal error", "request_id": rid}, status_code=500)
+    elapsed = time.perf_counter() - start
+    route = route_template(request)
+    if route != "/metrics":
+        metrics.HTTP_REQUESTS.labels(request.method, route, str(status)).inc()
+        metrics.HTTP_LATENCY.labels(request.method, route).observe(elapsed)
+        log(
+            logger,
+            logging.INFO,
+            "request",
+            method=request.method,
+            route=route,
+            status=status,
+            duration_ms=round(elapsed * 1000, 1),
+        )
+    response.headers["X-Request-ID"] = rid
+    return response
+
+
+# ---------- auth ----------
+
+class Principal(BaseModel):
+    id: str
+    email: str
+    role: str
+
+
+def current_user(authorization: str | None = Header(default=None)) -> Principal:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        metrics.AUTH_FAILURES.labels("missing_token").inc()
+        raise HTTPException(401, "missing bearer token")
+    token = authorization.split(" ", 1)[1].strip()
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with tx() as cur:
+        cur.execute("SELECT id, email, role FROM users WHERE api_token_sha256 = %s", (digest,))
+        row = cur.fetchone()
+    if row is None:
+        metrics.AUTH_FAILURES.labels("bad_token").inc()
+        raise HTTPException(401, "invalid token")
+    return Principal(id=str(row["id"]), email=row["email"], role=row["role"])
+
+
+# ---------- health ----------
+
+@app.get("/health/live")
+def live():
+    return {"status": "ok"}
+
+
+@app.get("/api/health/ready")
+@app.get("/health/ready")
+def ready():
+    checks = {}
+    try:
+        with tx() as cur:
+            cur.execute("SELECT 1")
+        checks["database"] = "ok"
+    except Exception:
+        checks["database"] = "fail"
+    try:
+        redis_conn.ping()
+        checks["queue"] = "ok"
+    except Exception:
+        checks["queue"] = "fail"
+    try:
+        checks["workers"] = len(Worker.all(queue=queue))
+    except Exception:
+        checks["workers"] = 0
+    ok = checks["database"] == "ok" and checks["queue"] == "ok" and checks["workers"] > 0
+    return JSONResponse({"status": "ok" if ok else "degraded", "checks": checks}, status_code=200 if ok else 503)
+
+
+@app.get("/metrics")
+def prom_metrics():
+    return PlainTextResponse(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# ---------- generation ----------
+
+class GenerateIn(BaseModel):
+    prompt: str = Field(min_length=1, max_length=2000)
+
+
+def job_view(row) -> dict:
+    return {
+        "id": str(row["id"]),
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "cost": row["cost"],
+        "result_url": row["result_url"],
+        "error": row["error"],
+        "created_at": row["created_at"].isoformat(),
+        "updated_at": row["updated_at"].isoformat(),
+    }
+
+
+@app.post("/api/generate", status_code=202)
+def generate(
+    body: GenerateIn,
+    user: Principal = Depends(current_user),
+    idempotency_key: str | None = Header(default=None),
+):
+    key = idempotency_key or str(uuid.uuid4())
+    if len(key) > 100:
+        raise HTTPException(400, "idempotency key too long")
+    with tx(user.id) as cur:
+        cur.execute(
+            "SELECT * FROM jobs WHERE user_id = %s AND idempotency_key = %s", (user.id, key)
+        )
+        existing = cur.fetchone()
+        if existing:
+            log(logger, logging.INFO, "idempotent replay", job=str(existing["id"]))
+            return job_view(existing)
+        cur.execute(
+            "INSERT INTO jobs (user_id, idempotency_key, prompt, cost, request_id) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING *",
+            (user.id, key, body.prompt, GENERATION_COST, request_id_var.get()),
+        )
+        job = cur.fetchone()
+        try:
+            credits.reserve(cur, user.id, str(job["id"]), GENERATION_COST)
+        except credits.InsufficientCredits:
+            raise HTTPException(402, "insufficient credits")
+    job_id = str(job["id"])
+    job_id_var.set(job_id)
+    # Enqueue after the transaction commits, so the worker can always see the row.
+    queue.enqueue(
+        "studio.worker.generate",
+        job_id,
+        request_id_var.get(),
+        job_id=job_id,
+        job_timeout=JOB_TIMEOUT,
+        retry=Retry(max=2, interval=[10, 30]),
+        failure_ttl=86400,
+    )
+    metrics.JOBS_CREATED.inc()
+    metrics.CREDIT_EVENTS.labels("reserve").inc()
+    log(logger, logging.INFO, "job accepted", cost=GENERATION_COST)
+    return job_view(job)
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: uuid.UUID, user: Principal = Depends(current_user)):
+    with tx() as cur:
+        cur.execute("SELECT * FROM jobs WHERE id = %s", (str(job_id),))
+        row = cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "job not found")
+    return job_view(row) | {"prompt": row["prompt"], "user_id": str(row["user_id"])}
+
+
+@app.get("/api/me")
+def me(user: Principal = Depends(current_user)):
+    with tx(user.id) as cur:
+        cur.execute("SELECT credits_balance FROM users WHERE id = %s", (user.id,))
+        bal = cur.fetchone()["credits_balance"]
+    return {"id": user.id, "email": user.email, "role": user.role, "credits": bal}
+
+
+@app.get("/api/admin/users")
+def admin_users(user: Principal = Depends(current_user)):
+    with tx() as cur:
+        cur.execute("SELECT id, email, role, credits_balance FROM users ORDER BY created_at")
+        rows = cur.fetchall()
+    return [{**r, "id": str(r["id"])} for r in rows]

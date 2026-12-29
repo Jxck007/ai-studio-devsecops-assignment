@@ -1,0 +1,150 @@
+name: studio
+
+x-app-env: &app-env
+  REDIS_URL: redis://redis:6379/0
+  SIM_MIN_SECONDS: ${SIM_MIN_SECONDS:-30}
+  SIM_MAX_SECONDS: ${SIM_MAX_SECONDS:-90}
+  SIM_FAIL_RATE: ${SIM_FAIL_RATE:-0.05}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: studio
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d studio"]
+      interval: 5s
+      retries: 20
+    networks: [data]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+    networks: [data]
+
+  seed:
+    build: ./app
+    command: ["python", "-m", "studio.seed"]
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+      ALICE_TOKEN: ${ALICE_TOKEN:?}
+      BOB_TOKEN: ${BOB_TOKEN:?}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?}
+      PROBE_TOKEN: ${PROBE_TOKEN:?}
+      LOADTEST_TOKEN_SEED: ${LOADTEST_TOKEN_SEED:?}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    networks: [data]
+
+  api:
+    build: ./app
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      seed: { condition: service_completed_successfully }
+    networks: [data, app]
+
+  worker:
+    build: ./app
+    command: ["rq", "worker", "--url", "redis://redis:6379/0", "--with-scheduler", "generation"]
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    deploy:
+      replicas: 2
+    networks: [data]
+
+  reconciler:
+    build: ./app
+    command: ["python", "-m", "studio.reconcile"]
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [data]
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_BASE: ${API_BASE:-/api}
+      ADMIN_API_URL: http://api:8000/api/admin/users
+      DEBUG_KEY: dbg-7f3a9c21
+    networks: [app]
+
+  edge:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on: [api, frontend]
+    networks: [app]
+
+  synthetic:
+    build: ./monitoring/synthetic
+    environment:
+      FRONTEND_ORIGIN: http://edge
+      PROBE_INTERVAL: "15"
+      PROBE_TOKEN: ${PROBE_TOKEN}
+    depends_on: [edge]
+    networks: [app, monitoring]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "9090:9090"
+    networks: [monitoring, app]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+    networks: [monitoring]
+
+  alert-receiver:
+    image: python:3.12-slim
+    command: ["python", "/srv/receiver.py"]
+    volumes:
+      - ./monitoring/alert-receiver/receiver.py:/srv/receiver.py:ro
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    networks: [monitoring]
+
+networks:
+  data: {}
+  app: {}
+  monitoring: {}
+
+volumes:
+  pgdata: {}

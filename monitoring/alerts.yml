@@ -1,0 +1,79 @@
+groups:
+  - name: availability
+    rules:
+      # Detects the page-1 incident: the deployed frontend points at an API base the browser
+      # cannot reach (http://localhost:8000/api). The synthetic probe loads the real frontend
+      # config every 15 s and follows it, exactly like a user's browser would.
+      - alert: SyntheticUserJourneyFailing
+        expr: max_over_time(synthetic_journey_success[1m]) == 0
+        for: 2m
+        labels: { severity: critical, team: platform }
+        annotations:
+          summary: "Users cannot reach the generation API from the frontend"
+          description: "Synthetic journey failing at step {{ $labels.step }}. Check the last frontend deploy and API_BASE; roll back with scripts/rollback.sh."
+          runbook: docs/runbooks/incident-response.md#synthetic-journey-failing
+
+      - alert: GenerateRequestsStopped
+        expr: (sum(rate(http_requests_total{route="/api/me"}[5m])) > 0) and (sum(rate(http_requests_total{route="/api/generate"}[5m])) or vector(0)) == 0
+        for: 5m
+        labels: { severity: warning, team: platform }
+        annotations:
+          summary: "Users are active but no generate requests reach the API"
+          description: "Sessions are being created but /api/generate receives no traffic. Likely frontend misconfiguration."
+
+      - alert: HighApiErrorRate
+        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels: { severity: critical, team: platform }
+        annotations:
+          summary: "More than 5% of API requests are failing with 5xx"
+
+  - name: jobs
+    rules:
+      - alert: JobFailureRateHigh
+        expr: |
+          sum(increase(jobs_completed_total{status="failed"}[15m]))
+            / clamp_min(sum(increase(jobs_completed_total[15m])), 1) > 0.2
+        for: 5m
+        labels: { severity: warning, team: platform }
+        annotations:
+          summary: "More than 20% of finished generations failed in the last 15 minutes"
+          description: "Credits are released automatically for failed jobs; check worker logs by job_id."
+
+      - alert: QueueBacklogHigh
+        expr: queue_length > 100 or queue_oldest_job_age_seconds > 900
+        for: 5m
+        labels: { severity: warning, team: platform }
+        annotations:
+          summary: "Generation queue is backing up ({{ $value }})"
+          description: "Scale workers (docker compose up -d --scale worker=N) or check for a stuck worker."
+
+      - alert: NoWorkersAlive
+        expr: max(workers_alive) == 0
+        for: 1m
+        labels: { severity: critical, team: platform }
+        annotations:
+          summary: "No generation workers are running; jobs will queue and not complete"
+
+  - name: security
+    rules:
+      - alert: AuthFailureSpike
+        expr: sum(rate(auth_failures_total[5m])) > 0.5
+        for: 2m
+        labels: { severity: warning, team: security }
+        annotations:
+          summary: "Repeated authentication/authorization failures ({{ $value | humanize }}/s)"
+          description: "Possible token guessing or IDOR probing. Check API logs grouped by request source."
+
+      - alert: AbnormalRequestVolume
+        expr: sum(rate(rate_limited_total[5m])) > 0.5
+        for: 2m
+        labels: { severity: warning, team: security }
+        annotations:
+          summary: "Clients are being rate limited ({{ $value | humanize }}/s) - possible scraping or abuse"
+
+      - alert: ForbiddenAdminAccess
+        expr: sum(increase(auth_failures_total{reason="forbidden_admin"}[5m])) > 0
+        labels: { severity: warning, team: security }
+        annotations:
+          summary: "A non-admin user tried to call an admin endpoint"
