@@ -5,3 +5,4 @@ __pycache__/
 loadtest/tokens.json
 evidence/raw/
 docker-compose.local-build.yml
+.deploy-state/

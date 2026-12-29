@@ -1,0 +1,31 @@
+digraph G {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=12, label="Security architecture and trust boundaries (fictional demo)", labelloc=t, pad=0.3, nodesep=0.4, ranksep=0.55];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#334155", fillcolor="#ffffff"];
+  edge  [fontname="Helvetica", fontsize=9, color="#334155"];
+
+  subgraph cluster_internet { label="TB0: Internet (untrusted)"; style="filled,rounded"; fillcolor="#fef2f2"; color="#dc2626";
+    u [label="Legit user"]; bot [label="Scraper / AI browser agent"]; atk [label="Malicious user\n(valid account)"]; }
+
+  subgraph cluster_edge { label="TB1: Edge (public, filtered)"; style="filled,rounded"; fillcolor="#fff7ed"; color="#ea580c";
+    e [label="Edge proxy / Cloudflare\nC1 rate limits (IP + token)\nC2 bot UA filter (weak)\nC3 security headers, no version\nC4 /metrics and internal paths blocked"]; }
+
+  subgraph cluster_public { label="TB2: Public assets (assume everything here is readable)"; style="filled,rounded"; fillcolor="#fefce8"; color="#ca8a04";
+    fe [label="Frontend bundle + config.js\nC5 only apiBase is public\nC6 start-up guard on API_BASE"]; }
+
+  subgraph cluster_app { label="TB3: Authenticated API"; style="filled,rounded"; fillcolor="#eff6ff"; color="#2563eb";
+    api [label="API\nC7 bearer token (SHA-256 at rest)\nC8 ownership check -> 404\nC9 role check on /api/admin (audited)\nC10 per-user rate limit, auth-failure throttle\nC11 admission control (3 active jobs/user, queue cap)"]; }
+
+  subgraph cluster_data { label="TB4: Private data plane (no internet route)"; style="filled,rounded"; fillcolor="#f0fdf4"; color="#16a34a";
+    db [label="Postgres\nC12 RLS on users/jobs/credit_ledger\nC13 app_api / app_worker roles, no superuser\nC14 token lookup via SECURITY DEFINER fn", shape=box];
+    q [label="Redis queue\nonly job ids, no PII"]; w [label="Workers\nC15 server-side prompt template"]; }
+
+  subgraph cluster_ops { label="TB5: Operations (localhost / VPN only)"; style="filled,rounded"; fillcolor="#f5f3ff"; color="#7c3aed";
+    mon [label="Prometheus / Alertmanager / Grafana\nC16 security alerts: auth failures,\nrate limiting, admin access denied"];
+    ci [label="CI/CD\nC17 gitleaks, pip-audit, Trivy, Bandit\nC18 release blocked on critical findings"]; }
+
+  u -> e; bot -> e [color="#dc2626"]; atk -> e [color="#dc2626"];
+  e -> fe; e -> api [label="/api/* only"];
+  api -> db; api -> q; q -> w; w -> db;
+  api -> mon [style=dashed]; e -> mon [style=dashed, label="logs"];
+  ci -> fe [style=dotted]; ci -> api [style=dotted];
+}

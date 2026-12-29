@@ -1,0 +1,45 @@
+digraph G {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=12, label="AI content studio demo - system architecture (fictional)", labelloc=t, pad=0.3, nodesep=0.35, ranksep=0.6];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#ffffff", color="#475569"];
+  edge  [fontname="Helvetica", fontsize=9, color="#475569"];
+
+  user [label="User browser\n(fictional users)", fillcolor="#e0f2fe"];
+  probe [label="Synthetic probe\nloads /config.js, follows apiBase\nevery 15 s", fillcolor="#fef9c3"];
+
+  subgraph cluster_edge { label="Edge / security layer"; style="rounded,dashed"; color="#dc2626";
+    edge_nginx [label="Edge proxy (nginx)\nper-IP + per-token rate limits\nbot UA filter, security headers\n(Cloudflare WAF in production)", fillcolor="#fee2e2"]; }
+
+  subgraph cluster_app { label="Application network"; style="rounded"; color="#2563eb";
+    fe  [label="Frontend (static, nginx)\nconfig.js = { apiBase: \"/api\" }\nstart-up guard rejects localhost", fillcolor="#dbeafe"];
+    api [label="API (FastAPI)\nPOST /api/generate -> 202 + job id\nGET /api/jobs/{id}\nauth, ownership, admission control", fillcolor="#dbeafe"]; }
+
+  subgraph cluster_data { label="Private data network"; style="rounded"; color="#16a34a";
+    redis [label="Redis\nRQ queue \"generation\"\n+ rate-limit counters", fillcolor="#dcfce7"];
+    worker [label="Workers x N (RQ)\nsimulated 30-90 s generation\nretries x2, heartbeat", fillcolor="#dcfce7"];
+    recon [label="Reconciler\nabandoned jobs -> failed\nrelease credits once", fillcolor="#dcfce7"];
+    pg [label="Postgres 16\njobs, credit_ledger, users, audit_log\nRLS + least-privilege roles", shape=cylinder, fillcolor="#dcfce7"]; }
+
+  subgraph cluster_obs { label="Observability (127.0.0.1 only)"; style="rounded"; color="#7c3aed";
+    prom [label="Prometheus\nscrape 15 s, alert rules", fillcolor="#ede9fe"];
+    am [label="Alertmanager", fillcolor="#ede9fe"];
+    recv [label="Alert webhook receiver\n(JSON log; Slack/Telegram in prod)", fillcolor="#ede9fe"];
+    graf [label="Grafana dashboard", fillcolor="#ede9fe"]; }
+
+  ci [label="GitHub Actions\ntests, pip-audit, gitleaks,\nTrivy, config guard", shape=box, fillcolor="#f1f5f9"];
+
+  user -> edge_nginx [label="HTTPS (TLS at edge in prod)"];
+  probe -> edge_nginx;
+  edge_nginx -> fe [label="/"];
+  edge_nginx -> api [label="/api/*  X-Request-ID"];
+  api -> pg [label="app_api role\nRLS tenant context"];
+  api -> redis [label="enqueue job_id"];
+  redis -> worker [label="dequeue"];
+  worker -> pg [label="app_worker role\ncapture / release"];
+  recon -> pg;
+  prom -> api [label="/metrics", style=dashed];
+  prom -> probe [label=":9101", style=dashed];
+  prom -> am -> recv;
+  graf -> prom [style=dashed];
+  ci -> fe [label="build + scan", style=dotted];
+  ci -> api [style=dotted];
+}

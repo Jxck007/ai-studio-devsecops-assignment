@@ -51,9 +51,14 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "min(synthetic_journey_success)"
+          "expr": "min(synthetic_journey_success)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 1
     },
     {
       "type": "stat",
@@ -98,9 +103,14 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(workers_alive)"
+          "expr": "max(workers_alive)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 2
     },
     {
       "type": "stat",
@@ -149,9 +159,14 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(queue_length)"
+          "expr": "max(queue_length)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 3
     },
     {
       "type": "stat",
@@ -192,9 +207,14 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(queue_oldest_job_age_seconds)"
+          "expr": "max(queue_oldest_job_age_seconds)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 4
     },
     {
       "type": "stat",
@@ -239,9 +259,14 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)"
+          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 5
     },
     {
       "type": "stat",
@@ -282,9 +307,14 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_requests_total[5m])),0.001)"
+          "expr": "(sum(rate(http_requests_total{status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(http_requests_total[5m])),0.001)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 6
     },
     {
       "type": "timeseries",
@@ -309,9 +339,14 @@
         {
           "refId": "A",
           "expr": "sum by (route) (rate(http_requests_total[1m]))",
-          "legendFormat": "{{route}}"
+          "legendFormat": "{{route}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 7
     },
     {
       "type": "timeseries",
@@ -336,9 +371,14 @@
         {
           "refId": "A",
           "expr": "sum by (status) (rate(http_requests_total{status=~\"4..|5..\"}[1m]))",
-          "legendFormat": "{{status}}"
+          "legendFormat": "{{status}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 8
     },
     {
       "type": "timeseries",
@@ -363,14 +403,23 @@
         {
           "refId": "A",
           "expr": "histogram_quantile(0.5, sum by (le) (rate(http_request_duration_seconds_bucket[1m])))",
-          "legendFormat": "p50"
+          "legendFormat": "p50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         },
         {
           "refId": "B",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[1m])))",
-          "legendFormat": "p95"
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 9
     },
     {
       "type": "timeseries",
@@ -395,14 +444,23 @@
         {
           "refId": "A",
           "expr": "max(queue_length)",
-          "legendFormat": "queued in Redis"
+          "legendFormat": "queued in Redis",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         },
         {
           "refId": "B",
           "expr": "max(jobs_by_status{status=\"running\"})",
-          "legendFormat": "running"
+          "legendFormat": "running",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 10
     },
     {
       "type": "timeseries",
@@ -427,9 +485,14 @@
         {
           "refId": "A",
           "expr": "sum by (status) (increase(jobs_completed_total[5m]))",
-          "legendFormat": "{{status}}"
+          "legendFormat": "{{status}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 11
     },
     {
       "type": "timeseries",
@@ -446,7 +509,9 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit"
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },
@@ -454,9 +519,14 @@
         {
           "refId": "A",
           "expr": "sum(increase(jobs_completed_total{status=\"failed\"}[15m])) / clamp_min(sum(increase(jobs_completed_total[15m])),1)",
-          "legendFormat": "failure rate"
+          "legendFormat": "failure rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 12
     },
     {
       "type": "timeseries",
@@ -481,14 +551,23 @@
         {
           "refId": "A",
           "expr": "sum by (reason) (rate(auth_failures_total[1m]))",
-          "legendFormat": "auth fail: {{reason}}"
+          "legendFormat": "auth fail: {{reason}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         },
         {
           "refId": "B",
           "expr": "sum by (scope) (rate(rate_limited_total[1m]))",
-          "legendFormat": "rate limited: {{scope}}"
+          "legendFormat": "rate limited: {{scope}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 13
     },
     {
       "type": "timeseries",
@@ -513,9 +592,14 @@
         {
           "refId": "A",
           "expr": "synthetic_journey_success",
-          "legendFormat": "{{step}}"
+          "legendFormat": "{{step}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          }
         }
-      ]
+      ],
+      "id": 14
     }
   ],
   "tags": [

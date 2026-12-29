@@ -1,0 +1,12 @@
+T0 2026-12-29T19:43:23Z deploy frontend with API_BASE=http://localhost:8000/api (guard bypassed to simulate the old pipeline)
+// Public runtime configuration. Everything here is visible to every visitor:
+// never put secrets, internal hostnames, admin URLs or business rules in this file.
+window.APP_CONFIG = {
+  apiBase: "http://localhost:8000/api"
+};
+T1 2026-12-29T19:46:37Z SyntheticUserJourneyFailing FIRING, 194 s after the bad deploy
+T2 2026-12-29T19:52:03Z on-call runs ./scripts/rollback.sh frontend
+ Container studio-frontend-1 Started 
+smoke test passed (apiBase=/api)
+T3 2026-12-29T19:52:03Z smoke test passed after rollback
+T4 2026-12-29T19:52:43Z alert resolved in Prometheus

@@ -1,0 +1,3 @@
+# F-09: fictional debug key from the baseline commit. Revoked and removed from the code; kept in history
+# on purpose as before/after evidence. Any new finding still fails CI.
+ccb57c0cb5e10095271b9da3885542592febf7df:docker-compose.yml:generic-api-key:87

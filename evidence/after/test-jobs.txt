@@ -1,0 +1,15 @@
+PASS POST /api/generate returns 202 with a job id  (HTTP 202)
+PASS idempotent retry returns the same job
+PASS credits reserved exactly once  (80 -> 70)
+PASS job reaches a final state via GET /api/jobs/{id}  (succeeded)
+PASS ledger: reserve + capture once on success  (capture,reserve)
+PASS duplicate delivery is skipped  (-4fe6-a319-49d2531ba947", "reason": "already_final"}
+skipped)
+PASS no extra charge after duplicate delivery
+PASS second capture and a release after capture are both refused  (False False)
+PASS abandoned job marked failed  (failed)
+PASS abandoned job refunded exactly once (2 reconcile passes)  (1)
+PASS bob's balance restored  (100 -> 100)
+PASS 4th active job for one user -> 429  ([202, 202, 202, 429])
+
+0 failure(s)

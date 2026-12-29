@@ -1,6 +1,6 @@
 # Security checks (after)
 
-Run at 2026-12-29 19:28:19 UTC against the local demo stack (http://localhost:8080).
+Run at 2026-12-29 19:58:30 UTC against the local demo stack (http://localhost:8080).
 
 | ID | Check | Result | Evidence |
 |---|---|---|---|
@@ -12,5 +12,5 @@ Run at 2026-12-29 19:28:19 UTC against the local demo stack (http://localhost:80
 | F-04b | DB-level isolation: API role with bob's context cannot see alice's job | PASS | rows visible: 0 |
 | F-07 | Security headers on frontend | PASS | all present |
 | F-08 | Server version not disclosed | PASS | Server: nginx |
-| F-05 | High-rate automated access is throttled | PASS | 300 requests in 0.3s -> status counts {200: 6, 429: 294} |
+| F-05 | High-rate automated access is throttled | PASS | 300 requests in 0.2s -> status counts {200: 5, 429: 295} |
 | F-06 | Repeated bad tokens are throttled | PASS | 60 bad tokens -> {401: 20, 429: 40} |

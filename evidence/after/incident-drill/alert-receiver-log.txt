@@ -1,0 +1,2 @@
+{"ts": "2026-12-29T19:46:44Z", "service": "alert-receiver", "status": "firing", "alertname": "SyntheticUserJourneyFailing", "severity": "critical", "summary": "Users cannot reach the generation API from the frontend", "startsAt": "2026-12-29T19:46:34.112Z"}
+{"ts": "2026-12-29T19:52:44Z", "service": "alert-receiver", "status": "resolved", "alertname": "SyntheticUserJourneyFailing", "severity": "critical", "summary": "Users cannot reach the generation API from the frontend", "startsAt": "2026-12-29T19:46:34.112Z"}

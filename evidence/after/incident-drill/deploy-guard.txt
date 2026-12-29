@@ -1,0 +1,22 @@
+# Deploy guard and automatic rollback
+
+Run at 2026-12-29 19:55 UTC.
+
+$ API_BASE=http://localhost:8000/api ./scripts/deploy.sh frontend   # the incident config
+BLOCK: API_BASE 'http://localhost:8000/api' points to a local/internal host
+{"ts":"2026-12-29T19:55:32Z","service":"deploy","component":"frontend","tag":"e9dd686","msg":"pre-flight config guard failed, aborting"}
+exit=1
+
+$ API_BASE=/wrong-path ./scripts/deploy.sh frontend   # passes the guard, fails the smoke test
+OK: API_BASE '/wrong-path'
+{"ts":"2026-12-29T19:55:32Z","service":"deploy","component":"frontend","tag":"e9dd686","msg":"building studio/frontend:e9dd686 (previous: e9dd686)"}
+{"ts":"2026-12-29T19:55:32Z","service":"deploy","component":"frontend","tag":"e9dd686","msg":"rolling out"}
+{"ts":"2026-12-29T19:55:33Z","service":"deploy","component":"frontend","tag":"e9dd686","msg":"smoke test"}
+smoke test FAILED (apiBase=/wrong-path)
+{"ts":"2026-12-29T19:56:33Z","service":"deploy","component":"frontend","tag":"e9dd686","msg":"smoke test failed, rolling back to e9dd686"}
+{"service":"deploy","msg":"rollback","component":"frontend","tag":"e9dd686"}
+smoke test passed (apiBase=/api)
+exit=1
+
+$ curl -s localhost:8080/config.js | grep apiBase   # after automatic rollback
+  apiBase: "/api"
