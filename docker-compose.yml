@@ -12,6 +12,8 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       POSTGRES_DB: studio
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
@@ -30,7 +32,8 @@ services:
     networks: [data]
 
   seed:
-    build: ./app
+    image: studio/app:${APP_TAG:-latest}
+    pull_policy: never
     command: ["python", "-m", "studio.seed"]
     environment:
       <<: *app-env
@@ -47,9 +50,16 @@ services:
 
   api:
     build: ./app
+    image: studio/app:${APP_TAG:-latest}
     environment:
       <<: *app-env
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+      DATABASE_URL: postgresql://app_api:${APP_DB_PASSWORD}@postgres:5432/studio
+      MAX_ACTIVE_JOBS_PER_USER: ${MAX_ACTIVE_JOBS_PER_USER:-3}
+      MAX_QUEUE_LENGTH: ${MAX_QUEUE_LENGTH:-500}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health/live')"]
+      interval: 10s
+      retries: 6
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -57,34 +67,37 @@ services:
     networks: [data, app]
 
   worker:
-    build: ./app
+    image: studio/app:${APP_TAG:-latest}
+    pull_policy: never
     command: ["rq", "worker", "--url", "redis://redis:6379/0", "--with-scheduler", "generation"]
     environment:
       <<: *app-env
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+      DATABASE_URL: postgresql://app_worker:${WORKER_DB_PASSWORD}@postgres:5432/studio
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     deploy:
-      replicas: 2
+      replicas: ${WORKER_REPLICAS:-4}
     networks: [data]
 
   reconciler:
-    build: ./app
+    image: studio/app:${APP_TAG:-latest}
+    pull_policy: never
     command: ["python", "-m", "studio.reconcile"]
     environment:
       <<: *app-env
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/studio
+      DATABASE_URL: postgresql://app_worker:${WORKER_DB_PASSWORD}@postgres:5432/studio
     depends_on:
       postgres: { condition: service_healthy }
     networks: [data]
 
   frontend:
     build: ./frontend
+    image: studio/frontend:${FRONTEND_TAG:-latest}
     environment:
       API_BASE: ${API_BASE:-/api}
-      ADMIN_API_URL: http://api:8000/api/admin/users
-      DEBUG_KEY: dbg-7f3a9c21
+      APP_ENV: ${APP_ENV:-production}
+      ALLOW_UNSAFE_API_BASE: ${ALLOW_UNSAFE_API_BASE:-0}
     networks: [app]
 
   edge:
@@ -93,7 +106,9 @@ services:
       - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
       - "8080:80"
-    depends_on: [api, frontend]
+    depends_on:
+      api: { condition: service_healthy }
+      frontend: { condition: service_started }
     networks: [app]
 
   synthetic:
@@ -111,7 +126,7 @@ services:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     networks: [monitoring, app]
 
   alertmanager:
@@ -119,7 +134,7 @@ services:
     volumes:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
     networks: [monitoring]
 
   alert-receiver:
@@ -138,7 +153,7 @@ services:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     networks: [monitoring]
 
 networks:

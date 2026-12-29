@@ -1,0 +1,65 @@
+{
+  "run_at": "2026-12-29 19:28:19 UTC",
+  "results": [
+    {
+      "id": "F-01",
+      "check": "Cross-user job access (IDOR) on GET /api/jobs/{id}",
+      "result": "PASS",
+      "evidence": "bob -> alice's job: HTTP 404"
+    },
+    {
+      "id": "F-02",
+      "check": "Non-admin can call GET /api/admin/users",
+      "result": "PASS",
+      "evidence": "alice (role=user): HTTP 403"
+    },
+    {
+      "id": "F-02b",
+      "check": "Admin can still call admin endpoint",
+      "result": "PASS",
+      "evidence": "admin: HTTP 200"
+    },
+    {
+      "id": "F-03",
+      "check": "Frontend bundle exposes secrets, internal endpoints or business rules",
+      "result": "PASS",
+      "evidence": "no matches in /, /config.js, /app.js"
+    },
+    {
+      "id": "F-04",
+      "check": "DB: RLS on tenant tables and API uses a non-superuser role",
+      "result": "PASS",
+      "evidence": "RLS: credit_ledger=true, jobs=true, users=true; API connects as: app_api super=false bypassrls=false"
+    },
+    {
+      "id": "F-04b",
+      "check": "DB-level isolation: API role with bob's context cannot see alice's job",
+      "result": "PASS",
+      "evidence": "rows visible: 0"
+    },
+    {
+      "id": "F-07",
+      "check": "Security headers on frontend",
+      "result": "PASS",
+      "evidence": "all present"
+    },
+    {
+      "id": "F-08",
+      "check": "Server version not disclosed",
+      "result": "PASS",
+      "evidence": "Server: nginx"
+    },
+    {
+      "id": "F-05",
+      "check": "High-rate automated access is throttled",
+      "result": "PASS",
+      "evidence": "300 requests in 0.3s -> status counts {200: 6, 429: 294}"
+    },
+    {
+      "id": "F-06",
+      "check": "Repeated bad tokens are throttled",
+      "result": "PASS",
+      "evidence": "60 bad tokens -> {401: 20, 429: 40}"
+    }
+  ]
+}

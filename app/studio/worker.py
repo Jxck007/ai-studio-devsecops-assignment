@@ -20,6 +20,10 @@ SIM_MAX = float(os.getenv("SIM_MAX_SECONDS", "90"))
 FAIL_RATE = float(os.getenv("SIM_FAIL_RATE", "0.05"))
 
 
+# Proprietary prompt/business rules live server-side only (previously shipped in the frontend bundle).
+PROMPT_TEMPLATE = os.getenv("PROMPT_TEMPLATE", "Create a short product video ad for: {prompt}")
+
+
 class GenerationError(Exception):
     pass
 

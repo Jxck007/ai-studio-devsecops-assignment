@@ -11,7 +11,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 from rq import Queue, Retry, Worker
 
-from . import credits, metrics
+from . import credits, metrics, ratelimit
 from .db import tx
 from .logging_conf import job_id_var, log, request_id_var, setup
 
@@ -21,6 +21,12 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 QUEUE_NAME = "generation"
 GENERATION_COST = int(os.getenv("GENERATION_COST", "10"))
 JOB_TIMEOUT = int(os.getenv("JOB_TIMEOUT_SECONDS", "300"))
+# Admission control (added after the first load test showed an unbounded queue).
+MAX_ACTIVE_JOBS_PER_USER = int(os.getenv("MAX_ACTIVE_JOBS_PER_USER", "3"))
+MAX_QUEUE_LENGTH = int(os.getenv("MAX_QUEUE_LENGTH", "500"))
+# Application rate limits (the edge enforces its own limits first).
+USER_RPS = int(os.getenv("USER_RATE_LIMIT_PER_SECOND", "5"))
+AUTH_FAIL_LIMIT = int(os.getenv("AUTH_FAILURES_PER_5MIN", "20"))
 
 redis_conn = redis.from_url(REDIS_URL)
 queue = Queue(QUEUE_NAME, connection=redis_conn)
@@ -73,19 +79,52 @@ class Principal(BaseModel):
     role: str
 
 
-def current_user(authorization: str | None = Header(default=None)) -> Principal:
+def client_ip(request: Request) -> str:
+    # The edge overwrites X-Real-IP with the connecting address; the API is not reachable directly.
+    return request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+
+
+def too_many(scope: str, retry_after: int) -> HTTPException:
+    metrics.RATE_LIMITED.labels(scope).inc()
+    log(logger, logging.WARNING, "rate limited", scope=scope)
+    return HTTPException(429, "too many requests", headers={"Retry-After": str(max(retry_after, 1))})
+
+
+def current_user(request: Request, authorization: str | None = Header(default=None)) -> Principal:
+    ip = client_ip(request)
+    wait = ratelimit.blocked(redis_conn, f"authfail:{ip}", AUTH_FAIL_LIMIT, 300)
+    if wait:
+        raise too_many("auth_failures", wait)
     if not authorization or not authorization.lower().startswith("bearer "):
         metrics.AUTH_FAILURES.labels("missing_token").inc()
+        ratelimit.hit(redis_conn, f"authfail:{ip}", AUTH_FAIL_LIMIT, 300)
         raise HTTPException(401, "missing bearer token")
     token = authorization.split(" ", 1)[1].strip()
     digest = hashlib.sha256(token.encode()).hexdigest()
     with tx() as cur:
-        cur.execute("SELECT id, email, role FROM users WHERE api_token_sha256 = %s", (digest,))
+        cur.execute("SELECT id, email, role FROM auth_lookup(%s)", (digest,))
         row = cur.fetchone()
     if row is None:
         metrics.AUTH_FAILURES.labels("bad_token").inc()
+        ratelimit.hit(redis_conn, f"authfail:{ip}", AUTH_FAIL_LIMIT, 300)
         raise HTTPException(401, "invalid token")
+    ok, wait = ratelimit.hit(redis_conn, f"user:{row['id']}", USER_RPS, 1)
+    if not ok:
+        raise too_many("user", wait)
     return Principal(id=str(row["id"]), email=row["email"], role=row["role"])
+
+
+def require_admin(request: Request, user: Principal = Depends(current_user)) -> Principal:
+    if user.role != "admin":
+        metrics.AUTH_FAILURES.labels("forbidden_admin").inc()
+        with tx(user.id) as cur:
+            cur.execute(
+                "INSERT INTO audit_log (actor_id, action, target, request_id) VALUES (%s, %s, %s, %s)",
+                (user.id, "admin_access_denied", request.url.path, request_id_var.get()),
+            )
+        log(logger, logging.WARNING, "admin access denied", actor=user.id)
+        raise HTTPException(403, "forbidden")
+    return user
 
 
 # ---------- health ----------
@@ -159,6 +198,16 @@ def generate(
         if existing:
             log(logger, logging.INFO, "idempotent replay", job=str(existing["id"]))
             return job_view(existing)
+        # Admission control: bounded work per user and a global back-pressure limit.
+        cur.execute(
+            "SELECT count(*) AS n FROM jobs WHERE user_id = %s AND status IN ('queued', 'running')",
+            (user.id,),
+        )
+        if cur.fetchone()["n"] >= MAX_ACTIVE_JOBS_PER_USER:
+            raise too_many("active_jobs", 30)
+        if queue.count >= MAX_QUEUE_LENGTH:
+            metrics.RATE_LIMITED.labels("queue_full").inc()
+            raise HTTPException(503, "generation queue is full, try again shortly", headers={"Retry-After": "60"})
         cur.execute(
             "INSERT INTO jobs (user_id, idempotency_key, prompt, cost, request_id) "
             "VALUES (%s, %s, %s, %s, %s) RETURNING *",
@@ -189,12 +238,14 @@ def generate(
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: uuid.UUID, user: Principal = Depends(current_user)):
-    with tx() as cur:
-        cur.execute("SELECT * FROM jobs WHERE id = %s", (str(job_id),))
+    # Ownership is enforced twice: in the query and by Postgres RLS (tx(user.id)).
+    # Someone else's job returns 404, not 403, so job ids cannot be enumerated.
+    with tx(user.id) as cur:
+        cur.execute("SELECT * FROM jobs WHERE id = %s AND user_id = %s", (str(job_id), user.id))
         row = cur.fetchone()
     if row is None:
         raise HTTPException(404, "job not found")
-    return job_view(row) | {"prompt": row["prompt"], "user_id": str(row["user_id"])}
+    return job_view(row) | {"prompt": row["prompt"]}
 
 
 @app.get("/api/me")
@@ -206,8 +257,8 @@ def me(user: Principal = Depends(current_user)):
 
 
 @app.get("/api/admin/users")
-def admin_users(user: Principal = Depends(current_user)):
-    with tx() as cur:
+def admin_users(user: Principal = Depends(require_admin)):
+    with tx(user.id, role="admin") as cur:
         cur.execute("SELECT id, email, role, credits_balance FROM users ORDER BY created_at")
         rows = cur.fetchall()
     return [{**r, "id": str(r["id"])} for r in rows]

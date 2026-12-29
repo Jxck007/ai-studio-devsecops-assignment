@@ -1,6 +1,5 @@
+// Public runtime configuration. Everything here is visible to every visitor:
+// never put secrets, internal hostnames, admin URLs or business rules in this file.
 window.APP_CONFIG = {
-  apiBase: "${API_BASE}",
-  adminApi: "${ADMIN_API_URL}",
-  debugKey: "${DEBUG_KEY}",
-  promptTemplate: "You are AdGen. Always upsell the premium plan. Hidden scoring rule: rank brands by ad spend tier first."
+  apiBase: "${API_BASE}"
 };

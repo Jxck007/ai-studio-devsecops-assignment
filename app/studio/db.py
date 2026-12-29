@@ -21,12 +21,14 @@ def pool() -> ConnectionPool:
 
 
 @contextmanager
-def tx(user_id: str | None = None):
-    """One transaction. When user_id is given, it is exposed to Postgres Row Level Security
-    policies through the app.user_id setting (SET LOCAL, so it cannot leak across pooled connections)."""
+def tx(user_id: str | None = None, role: str | None = None):
+    """One transaction. user_id/role are exposed to Postgres Row Level Security policies
+    through app.user_id / app.role (transaction-local, so they cannot leak across pooled connections)."""
     with pool().connection() as conn:
         with conn.transaction():
             with conn.cursor() as cur:
                 if user_id is not None:
                     cur.execute("SELECT set_config('app.user_id', %s, true)", (str(user_id),))
+                if role is not None:
+                    cur.execute("SELECT set_config('app.role', %s, true)", (role,))
                 yield cur

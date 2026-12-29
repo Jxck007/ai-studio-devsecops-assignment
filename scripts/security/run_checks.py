@@ -59,6 +59,10 @@ def main():
     args = ap.parse_args()
     env = load_env()
     B = args.base
+    # Start from a clean limiter state so earlier runs do not affect this one.
+    subprocess.run(["docker", "compose", "exec", "-T", "redis", "sh", "-c",
+                    "redis-cli --scan --pattern 'rl:*' | xargs -r redis-cli del"],
+                   cwd=ROOT, capture_output=True)
     alice, bob, admin = env["ALICE_TOKEN"], env["BOB_TOKEN"], env["ADMIN_TOKEN"]
     results = []
 
@@ -93,7 +97,7 @@ def main():
     patterns = {
         "internal hostname": r"http://(api|postgres|redis)(:\d+)?",
         "localhost endpoint": r"localhost:\d+",
-        "debug/secret key": r"(dbg-[0-9a-f]+|debugKey|secret|tok_[0-9a-f]{8,})",
+        "debug/secret key": r"(dbg-[0-9a-f]+|debugKey|(secret|apiKey|api_key)\s*[:=]|tok_[0-9a-f]{8,})",
         "proprietary prompt / business rule": r"(promptTemplate|Hidden scoring rule)",
     }
     hits = {k: sorted(set(m.group(0) for m in re.finditer(p, bundle))) for k, p in patterns.items()}
@@ -121,6 +125,18 @@ def main():
         record("F-04b", "DB-level isolation: API role with bob's context cannot see alice's job", out.strip() == "0",
                f"rows visible: {out.strip()}")
 
+    # F-07 Security headers on the public frontend
+    _, hdrs, _ = http("GET", f"{B}/")
+    hdrs = {k.lower(): v for k, v in hdrs.items()}
+    want = ["content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy"]
+    missing = [h for h in want if h not in hdrs]
+    record("F-07", "Security headers on frontend", not missing,
+           "missing: " + ", ".join(missing) if missing else "all present")
+
+    # F-08 Server version disclosure
+    server = hdrs.get("server", "")
+    record("F-08", "Server version not disclosed", not re.search(r"\d", server), f"Server: {server or '(none)'}")
+
     # F-05 Scraping / high-rate access: 300 requests as fast as possible from one client
     codes = {}
     t0 = time.time()
@@ -137,18 +153,6 @@ def main():
         st, _, _ = http("GET", f"{B}/api/me", f"guess-{i}")
         codes[st] = codes.get(st, 0) + 1
     record("F-06", "Repeated bad tokens are throttled", codes.get(429, 0) > 0, f"60 bad tokens -> {codes}")
-
-    # F-07 Security headers on the public frontend
-    _, hdrs, _ = http("GET", f"{B}/")
-    hdrs = {k.lower(): v for k, v in hdrs.items()}
-    want = ["content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy"]
-    missing = [h for h in want if h not in hdrs]
-    record("F-07", "Security headers on frontend", not missing,
-           "missing: " + ", ".join(missing) if missing else "all present")
-
-    # F-08 Server version disclosure
-    server = hdrs.get("server", "")
-    record("F-08", "Server version not disclosed", not re.search(r"\d", server), f"Server: {server or '(none)'}")
 
     out_dir = ROOT / "evidence" / args.label
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -49,13 +49,12 @@ class QueueCollector:
         by_status = GaugeMetricFamily("jobs_by_status", "Current jobs by status", labels=["status"])
         try:
             with tx() as cur:
-                cur.execute("SELECT status, count(*) AS n FROM jobs GROUP BY status")
-                counts = {r["status"]: r["n"] for r in cur.fetchall()}
-                cur.execute(
-                    "SELECT EXTRACT(EPOCH FROM now() - min(created_at)) AS age FROM jobs "
-                    "WHERE status IN ('queued', 'running')"
-                )
-                age = cur.fetchone()["age"] or 0
+                # Aggregate-only SECURITY DEFINER function: the API role cannot read other
+                # tenants' jobs, but the metrics endpoint still needs global counts.
+                cur.execute("SELECT status, n, oldest_active_age FROM ops_job_stats()")
+                rows = cur.fetchall()
+                counts = {r["status"]: r["n"] for r in rows}
+                age = rows[0]["oldest_active_age"] if rows else 0
         except Exception:
             counts, age = {}, 0
         for status in ("queued", "running", "succeeded", "failed"):
