@@ -204,31 +204,29 @@ def generate(
     if len(key) > 100:
         raise HTTPException(400, "idempotency key too long")
     with tx(user.id) as cur:
+        # Read both idempotency and per-tenant admission state in a single DB round trip.
+        # The left join retains one row even when the idempotency key is absent.
         cur.execute(
-            "SELECT * FROM jobs WHERE user_id = %s AND idempotency_key = %s", (user.id, key)
+            "SELECT j.*, active.n AS active_job_count FROM ("
+            "SELECT count(*) AS n FROM jobs "
+            "WHERE user_id = %s AND status IN ('queued', 'running')"
+            ") active LEFT JOIN jobs j ON j.user_id = %s AND j.idempotency_key = %s",
+            (user.id, user.id, key),
         )
-        existing = cur.fetchone()
-        if existing:
-            log(logger, logging.INFO, "idempotent replay", job=str(existing["id"]))
-            return job_view(existing)
+        state = cur.fetchone()
+        if state["id"] is not None:
+            log(logger, logging.INFO, "idempotent replay", job=str(state["id"]))
+            return job_view(state)
         # Admission control: bounded work per user and a global back-pressure limit.
-        cur.execute(
-            "SELECT count(*) AS n FROM jobs WHERE user_id = %s AND status IN ('queued', 'running')",
-            (user.id,),
-        )
-        if cur.fetchone()["n"] >= MAX_ACTIVE_JOBS_PER_USER:
+        if state["active_job_count"] >= MAX_ACTIVE_JOBS_PER_USER:
             raise too_many("active_jobs", 30)
         if queue.count >= MAX_QUEUE_LENGTH:
             metrics.RATE_LIMITED.labels("queue_full").inc()
             raise HTTPException(503, "generation queue is full, try again shortly", headers={"Retry-After": "60"})
-        cur.execute(
-            "INSERT INTO jobs (user_id, idempotency_key, prompt, cost, request_id) "
-            "VALUES (%s, %s, %s, %s, %s) RETURNING *",
-            (user.id, key, body.prompt, GENERATION_COST, request_id_var.get()),
-        )
-        job = cur.fetchone()
         try:
-            credits.reserve(cur, user.id, str(job["id"]), GENERATION_COST)
+            job = credits.create_and_reserve(
+                cur, user.id, key, body.prompt, GENERATION_COST, request_id_var.get()
+            )
         except credits.InsufficientCredits:
             raise HTTPException(402, "insufficient credits")
     job_id = str(job["id"])

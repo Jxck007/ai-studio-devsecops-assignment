@@ -15,19 +15,32 @@ class InsufficientCredits(Exception):
     pass
 
 
-def reserve(cur, user_id: str, job_id: str, amount: int) -> None:
-    cur.execute(
-        "UPDATE users SET credits_balance = credits_balance - %s "
-        "WHERE id = %s AND credits_balance >= %s RETURNING credits_balance",
-        (amount, user_id, amount),
-    )
-    if cur.fetchone() is None:
-        raise InsufficientCredits()
-    cur.execute(
-        "INSERT INTO credit_ledger (user_id, job_id, kind, amount) VALUES (%s, %s, 'reserve', %s)",
-        (user_id, job_id, amount),
-    )
+def create_and_reserve(
+    cur, user_id: str, idempotency_key: str, prompt: str, amount: int, request_id: str | None
+):
+    """Atomically create a job, debit sufficient credits and write its reserve ledger event.
 
+    Data-modifying CTEs exchange only RETURNING rows: a failed debit creates neither
+    job nor ledger. A duplicate key, constraint error or later failure rolls back the
+    whole transaction. RLS and the nonnegative-balance condition remain enforced.
+    """
+    cur.execute(
+        "WITH debited AS ("
+        "UPDATE users SET credits_balance = credits_balance - %s "
+        "WHERE id = %s AND credits_balance >= %s RETURNING id"
+        "), inserted AS ("
+        "INSERT INTO jobs (user_id, idempotency_key, prompt, cost, request_id) "
+        "SELECT id, %s, %s, %s, %s FROM debited RETURNING *"
+        "), reserved AS ("
+        "INSERT INTO credit_ledger (user_id, job_id, kind, amount) "
+        "SELECT user_id, id, 'reserve', cost FROM inserted RETURNING job_id"
+        ") SELECT inserted.* FROM inserted JOIN reserved ON inserted.id = reserved.job_id",
+        (amount, user_id, amount, idempotency_key, prompt, amount, request_id),
+    )
+    job = cur.fetchone()
+    if job is None:
+        raise InsufficientCredits()
+    return job
 
 def capture(cur, user_id: str, job_id: str, amount: int) -> bool:
     """Returns True only the first time; later calls are no-ops."""

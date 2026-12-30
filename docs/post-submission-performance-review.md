@@ -96,6 +96,18 @@ This was a genuine 34.4% improvement but **missed the 500 ms threshold**, with k
 
 The first 50 API-internal requests had p95 1147.21→776.95ms, preloaded worker start delay ~1.316s→95ms; pool acquisition all ≤50ms in candidate, tenant transaction residence before commit all ≤200ms; auth dispatch and workhorse CPU improved. Candidate submit phase p95 694.06ms versus baseline 544.81ms, enqueue ~95ms. Existing timing excludes commit/pool-return latency. No heavyweight lock waits sampled; worker WALSync and host I/O wait sampled, but no exact causal attribution. Investigate transaction context exit, individual fixed-category SQL timings, WAL counters and request-stage scheduling before choosing another change. No weakening of durability, authorization, quota or accounting, no workload reduction.
 
+## Enhanced timing diagnostic — near miss
+
+[Run 52773885267](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52773885267), artifact 18251417262, preserved the original workload and same-runner submitted/candidate comparison, added actual transaction-context exit and fixed-category SQL timing plus WAL counters. POST p95 1842.638→516.417ms, 0% HTTP failures, 114→119 accepted and 64→69 successful; k6 exit99 and the threshold failed. No application code was changed in this measurement. [Raw pair 5 evidence](../evidence/post-submission-review-2026-12-30/pair-5-commit-diagnostic/comparison.json).
+
+The candidate's first-50 request p95 timing: tenant pool wait 0.03ms, transaction body 186.16ms, commit/context exit 30.38ms, pool return 0.07ms, submit phase 224.86ms. Individual SQL p95: balance update 53.25ms, ledger insert 55.92ms, prior-job lookup 32.64ms, insert 31.09ms, active count 23.09ms. These phase percentiles cannot be added. WAL timing was enabled for both variants; synchronous_commit remained on. The measured candidate did not demonstrate a large commit bottleneck in this run, so no durability setting is weakened.
+
+### Focused next candidate: reduce DB round trips
+
+Keep the same RLS transaction and exact per-token authentication/rate limits. Combine the idempotency lookup and active-job count into one read query; the duplicate still returns the original job before admission checks. Replace three separate create/debit/reserve SQL statements with one data-modifying CTE: conditional debit returns the user only when sufficient credits exist, insert returns the new job, and reserve ledger entry references that returned job. If debit fails no job or ledger is inserted; a unique/constraint conflict rolls back the statement and transaction. No new table, privilege, dependency, cache, queue behavior, durability or workload change. Add three integration assertions verifying 402, no job/ledger creation, and unchanged insufficient balance. The existing lifecycle and security tests still run.
+
+The next benchmark runs exact submitted baseline then two fresh candidate runs on one runner; both must pass the original comparison gates. Results pending.
+
 ## Knowledge transfer: explain the performance fix
 
 - **What the benchmark tested:** p95 is the 95th percentile of HTTP submit duration, not average latency or generation time. POST should acknowledge the queued job quickly; the worker can take 30–90 seconds or more with queueing/retries. Keep 50 separate virtual users, request behavior, renderer simulation, worker count, per-user limits, accounting, and hardware identical for each A/B pair.

@@ -21,6 +21,8 @@ def _query_kind(sql):
     stmt = str(sql).strip().lower()
     if "set_config(" in stmt: return "rls_context"
     if "auth_lookup(" in stmt: return "auth_lookup"
+    if stmt.startswith("with debited as"): return "create_and_reserve"
+    if "active_job_count" in stmt: return "lookup_and_active_jobs"
     if stmt.startswith("select") and "from jobs" in stmt and "count(" in stmt: return "active_jobs"
     if stmt.startswith("select") and "from jobs" in stmt: return "job_lookup"
     if stmt.startswith("insert into jobs"): return "job_insert"

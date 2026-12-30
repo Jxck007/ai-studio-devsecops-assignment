@@ -22,7 +22,9 @@ def summarize(label):
         "k6_exit_code": int((p / "k6-exit-code.txt").read_text().strip()),
     }
 
-before, after = summarize("baseline"), summarize("candidate")
+variant = sys.argv[2] if len(sys.argv) > 2 else "candidate"
+assert variant in ("candidate", "repeat")
+before, after = summarize("baseline"), summarize(variant)
 checks = {
     "baseline_workload_finished": before["k6_exit_code"] in (0, 99),
     "baseline_http_failure_under_1_percent": before["http_failure_rate"] < .01,
@@ -34,5 +36,5 @@ checks = {
 }
 report = {"before": before, "after": after, "checks": checks}
 print(json.dumps(report, indent=2))
-(root / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+(root / ("comparison.json" if variant == "candidate" else "comparison-repeat.json")).write_text(json.dumps(report, indent=2) + "\n")
 sys.exit(0 if all(checks.values()) else 1)

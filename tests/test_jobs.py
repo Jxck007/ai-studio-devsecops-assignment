@@ -119,6 +119,25 @@ def main():
         codes.append(st)
     expect("4th active job for one user -> 429", codes[:3] == [202, 202, 202] and codes[3] == 429, str(codes))
 
+    # 7. An insufficient balance must not leave a job or a reserve ledger event.
+    reset_limits()
+    alice_id = sql("SELECT id FROM users WHERE email='alice@example.test'")
+    alice_balance = balance(alice)
+    before_jobs = sql(f"SELECT count(*) FROM jobs WHERE user_id = '{alice_id}'")
+    before_ledger = sql(f"SELECT count(*) FROM credit_ledger WHERE user_id = '{alice_id}'")
+    sql(f"UPDATE users SET credits_balance = 0 WHERE id = '{alice_id}'")
+    try:
+        rejected, _ = http("POST", "/api/generate", alice, {"prompt": "insufficient"},
+                           {"Idempotency-Key": f"insufficient-{uuid.uuid4()}"})
+        expect("insufficient credits return 402", rejected == 402, str(rejected))
+        after_jobs = sql(f"SELECT count(*) FROM jobs WHERE user_id = '{alice_id}'")
+        after_ledger = sql(f"SELECT count(*) FROM credit_ledger WHERE user_id = '{alice_id}'")
+        expect("insufficient credits create no job or ledger event",
+               before_jobs == after_jobs and before_ledger == after_ledger)
+        expect("insufficient credit balance remains unchanged", balance(alice) == 0)
+    finally:
+        sql(f"UPDATE users SET credits_balance = {alice_balance} WHERE id = '{alice_id}'")
+
     print(f"\n{len(failures)} failure(s)")
     sys.exit(1 if failures else 0)
 
