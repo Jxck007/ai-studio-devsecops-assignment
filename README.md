@@ -10,6 +10,38 @@ CI security gates, a postmortem for the Friday incident and runbooks.
 
 ![System architecture](docs/diagrams/system-architecture.png)
 
+*Interactive version and editable source: `docs/diagrams/archify/system-architecture.html` and
+`system-architecture.architecture.json` (drawn with [Archify](https://github.com/tt-a1i/archify)).*
+
+### How one generation request flows
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant E as Edge (nginx)
+    participant A as API
+    participant P as Postgres
+    participant R as Redis queue
+    participant W as Worker
+    B->>E: POST /api/generate (token, Idempotency-Key)
+    E->>A: forward with X-Request-ID
+    A->>P: create job + reserve credits (one transaction, RLS)
+    A->>R: enqueue job id
+    A-->>B: 202 Accepted + job id
+    R->>W: worker picks up the job
+    W->>P: status running, heartbeat every 5 s
+    alt render succeeds
+        W->>P: capture credits, status succeeded
+    else fails after 2 retries
+        W->>P: release credits once, status failed
+    end
+    loop every 3 s
+        B->>A: GET /api/jobs/{id}
+        A-->>B: status (owner only)
+    end
+```
+
 ## Results at a glance
 
 | Area | Result (all measured, see `evidence/`) |
@@ -19,6 +51,8 @@ CI security gates, a postmortem for the Friday incident and runbooks.
 | Load test, 50 users | Baseline accepted 5,759 jobs in 2 min and built a **5,556-job queue** (~46 h to drain). With admission control the queue peaked at **146**; with realistic clients 0% errors |
 | Security | 15 findings: 14 fixed and retested, 1 partly fixed. Includes IDOR, admin endpoint open to all users, secrets and business rules in the frontend bundle, DB superuser without RLS, no rate limits, vulnerable dependencies, a secret in git history |
 | Credits | Idempotent ledger: retries, duplicate deliveries and repeated reconciliation charge or refund exactly once (`tests/test_jobs.py`, 12/12 pass) |
+
+![Security architecture and trust boundaries](docs/diagrams/security-trust-boundaries.png)
 
 ## Quick start
 
@@ -46,7 +80,7 @@ python3 scripts/security/run_checks.py --label me   # security regression checks
 | # | Deliverable | Where |
 |---|---|---|
 | 1 | Code: app, worker, queue, IaC, CI/CD, security scripts, load tests | `app/`, `docker-compose.yml`, `db/init/`, `edge/`, `monitoring/`, `.github/workflows/ci.yml`, `scripts/`, `loadtest/`, `tests/` |
-| 2 | Architecture visuals | `docs/diagrams/system-architecture.png`, `docs/diagrams/security-trust-boundaries.png` (+ `.dot` sources) |
+| 2 | Architecture visuals | `docs/diagrams/system-architecture.png`, `docs/diagrams/security-trust-boundaries.png`; editable Archify sources, interactive HTML and SVG in `docs/diagrams/archify/` |
 | 3 | Monitoring evidence | `evidence/after/incident-drill/drill-grafana-dashboard.png`, `drill-prometheus-alerts.png` (alert firing), `alert-receiver-log.txt` |
 | 4 | Security evidence | `docs/security/findings-register.md` with `risk-heatmap.png`; before/after: `evidence/before/security-checks.md` vs `evidence/after/security-checks.md`, `evidence/after/infra-checks.md`, scans in `evidence/before` (pip-audit, gitleaks, Trivy) and `evidence/after/scans` |
 | 5 | Test reports | `docs/loadtest-report.md`; `docs/security/methodology.md`; `evidence/after/test-jobs.txt` |

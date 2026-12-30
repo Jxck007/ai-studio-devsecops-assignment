@@ -9,12 +9,12 @@
   "Secret": "REDACTED",
   "File": "docker-compose.yml",
   "SymlinkFile": "",
-  "Commit": "ccb57c0cb5e10095271b9da3885542592febf7df",
+  "Commit": "68f2c8c8e28f8313dad8ca0b3e187f8d96b266a6",
   "Entropy": 3.5849626,
   "Date": "2026-12-29T19:59:29Z",
-  "Message": "Baseline: async job queue, worker, credits ledger, monitoring stack\n\nIntentionally recorded before the security review, so the findings register\ncan show before/after evidence (see evidence/before).\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+  "Message": "Baseline: async job queue, worker, credits ledger, monitoring stack\n\nIntentionally recorded before the security review, so the findings register\ncan show before/after evidence (see evidence/before).",
   "Tags": [],
   "RuleID": "generic-api-key",
-  "Fingerprint": "ccb57c0cb5e10095271b9da3885542592febf7df:docker-compose.yml:generic-api-key:87"
+  "Fingerprint": "68f2c8c8e28f8313dad8ca0b3e187f8d96b266a6:docker-compose.yml:generic-api-key:87"
  }
 ]

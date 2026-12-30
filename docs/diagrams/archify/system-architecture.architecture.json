@@ -1,0 +1,334 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "AI content studio demo: system architecture (fictional)",
+    "locale": "en",
+    "output": "system-architecture.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "UI"
+        },
+        "backend": {
+          "label": "Services"
+        },
+        "database": {
+          "label": "Data/ops"
+        },
+        "cloud": {
+          "label": "Probe"
+        },
+        "security": {
+          "label": "Edge"
+        },
+        "messagebus": {
+          "label": "Queue"
+        },
+        "external": {
+          "label": "Actors"
+        }
+      }
+    },
+    "feedback_links": false
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "icon": "person",
+      "label": "User browser",
+      "sublabel": "Fictional test users",
+      "row": 0,
+      "col": 0
+    },
+    {
+      "id": "edge",
+      "type": "security",
+      "icon": "lock",
+      "label": "Edge proxy",
+      "sublabel": "nginx :8080, rate limits",
+      "detail": "Only public entry point. Per-IP 50 r/s and per-token 5 r/s limits, bot user-agent filter, security headers, /metrics blocked (edge/nginx.conf).",
+      "row": 0,
+      "col": 1
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "icon": "server",
+      "label": "API (FastAPI)",
+      "sublabel": "Auth, ownership, admission",
+      "detail": "POST /api/generate returns 202 + job id; GET /api/jobs/{id}; max 3 active jobs per user (app/studio/api.py).",
+      "row": 0,
+      "col": 2
+    },
+    {
+      "id": "ci",
+      "type": "external",
+      "icon": "terminal",
+      "label": "GitHub Actions CI",
+      "sublabel": "Scans, guard, tests",
+      "detail": "gitleaks, pip-audit, Bandit, Trivy, API_BASE guard, integration and security regression tests (.github/workflows/ci.yml).",
+      "row": 0,
+      "col": 3
+    },
+    {
+      "id": "probe",
+      "type": "backend",
+      "icon": "eye",
+      "label": "Synthetic probe",
+      "sublabel": "User journey every 15 s",
+      "detail": "Loads /config.js through the edge and calls {apiBase}/health/ready like a browser (monitoring/synthetic/probe.py).",
+      "tone": "amber",
+      "row": 1,
+      "col": 0
+    },
+    {
+      "id": "frontend",
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "Frontend",
+      "sublabel": "Static nginx, config.js",
+      "detail": "config.js only carries apiBase (default /api); start-up guard refuses localhost or internal hosts in production (frontend/entrypoint.sh).",
+      "row": 1,
+      "col": 1
+    },
+    {
+      "id": "redis",
+      "type": "messagebus",
+      "icon": "queue",
+      "label": "Redis queue",
+      "sublabel": "RQ queue \"generation\"",
+      "detail": "Holds job ids only, plus rate-limit counters.",
+      "row": 1,
+      "col": 2
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "icon": "database",
+      "label": "Postgres 16",
+      "sublabel": "jobs, credit_ledger, users",
+      "detail": "Row Level Security on users, jobs and credit_ledger; app_api and app_worker roles without superuser (db/init/).",
+      "row": 1,
+      "col": 3
+    },
+    {
+      "id": "grafana",
+      "type": "frontend",
+      "icon": "chart",
+      "label": "Grafana",
+      "sublabel": "Production dashboard",
+      "tone": "violet",
+      "row": 2,
+      "col": 0
+    },
+    {
+      "id": "prometheus",
+      "type": "backend",
+      "icon": "search",
+      "label": "Prometheus",
+      "sublabel": "Scrape 15 s, alert rules",
+      "tone": "violet",
+      "row": 2,
+      "col": 1
+    },
+    {
+      "id": "workers",
+      "type": "backend",
+      "icon": "bot",
+      "label": "Workers (RQ) x N",
+      "sublabel": "Simulated 30-90 s render",
+      "detail": "2 retries, heartbeat every 5 s; capture on success, release on final failure (app/studio/worker.py).",
+      "row": 2,
+      "col": 2
+    },
+    {
+      "id": "reconciler",
+      "type": "backend",
+      "icon": "sync",
+      "label": "Reconciler",
+      "sublabel": "Every 60 s",
+      "detail": "Marks abandoned jobs failed and releases their credits exactly once (app/studio/reconcile.py).",
+      "row": 2,
+      "col": 3
+    },
+    {
+      "id": "receiver",
+      "type": "backend",
+      "icon": "bell",
+      "label": "Alert receiver",
+      "sublabel": "Webhook, JSON log",
+      "tone": "violet",
+      "row": 3,
+      "col": 0
+    },
+    {
+      "id": "alertmanager",
+      "type": "backend",
+      "icon": "webhook",
+      "label": "Alertmanager",
+      "sublabel": "Routes alerts",
+      "tone": "violet",
+      "row": 3,
+      "col": 1
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "obs",
+      "kind": "region",
+      "label": "Observability (127.0.0.1 only)",
+      "wraps": [
+        "grafana",
+        "prometheus",
+        "receiver",
+        "alertmanager"
+      ]
+    },
+    {
+      "id": "data",
+      "kind": "security-group",
+      "label": "Private data network",
+      "wraps": [
+        "redis",
+        "postgres",
+        "workers",
+        "reconciler"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-user-edge",
+      "from": "user",
+      "to": "edge",
+      "label": "HTTP :8080",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-edge-frontend",
+      "from": "edge",
+      "to": "frontend",
+      "label": "Page + config.js"
+    },
+    {
+      "id": "c-edge-api",
+      "from": "edge",
+      "to": "api",
+      "label": "/api/* + request id",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-api-postgres",
+      "from": "api",
+      "to": "postgres",
+      "label": "Job + reserve credits",
+      "detail": "Same transaction creates the job and reserves credits as role app_api with the tenant context set for RLS.",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-api-redis",
+      "from": "api",
+      "to": "redis",
+      "label": "Enqueue job id",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-redis-workers",
+      "from": "redis",
+      "to": "workers",
+      "label": "Dequeue",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-workers-postgres",
+      "from": "workers",
+      "to": "postgres",
+      "label": "Capture or release",
+      "detail": "As role app_worker. UNIQUE (job_id, kind) makes retries charge or refund once."
+    },
+    {
+      "id": "c-recon-postgres",
+      "from": "reconciler",
+      "to": "postgres",
+      "label": "Fail stale, refund once"
+    },
+    {
+      "id": "c-probe-edge",
+      "from": "probe",
+      "to": "edge",
+      "label": "Follow apiBase",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-prom-api",
+      "from": "prometheus",
+      "to": "api",
+      "label": "Scrape /metrics",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-prom-probe",
+      "from": "prometheus",
+      "to": "probe",
+      "label": "Scrape :9101",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-graf-prom",
+      "from": "grafana",
+      "to": "prometheus",
+      "label": "Query"
+    },
+    {
+      "id": "c-prom-am",
+      "from": "prometheus",
+      "to": "alertmanager",
+      "label": "Firing alerts"
+    },
+    {
+      "id": "c-am-recv",
+      "from": "alertmanager",
+      "to": "receiver",
+      "label": "Webhook"
+    },
+    {
+      "id": "c-ci-frontend",
+      "from": "ci",
+      "to": "api",
+      "label": "Build + scan",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Async contract",
+      "items": [
+        "The API answers 202 with a job id at once.",
+        "The browser polls GET /api/jobs/{id} until the job finishes."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Credits",
+      "items": [
+        "Reserved when the job is created.",
+        "Captured only on success, released once on failure or abandonment."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Detecting the Friday incident",
+      "items": [
+        "The probe follows the real apiBase.",
+        "SyntheticUserJourneyFailing fired 3 min 14 s after a localhost deploy in the drill."
+      ]
+    }
+  ]
+}

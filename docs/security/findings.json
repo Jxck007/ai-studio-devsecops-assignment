@@ -128,7 +128,7 @@
   "impact": 3,
   "res_likelihood": 1,
   "res_impact": 2,
-  "evidence": "gitleaks: generic-api-key in docker-compose.yml, commit ccb57c0 (evidence/before/gitleaks.json)",
+  "evidence": "gitleaks: generic-api-key in docker-compose.yml, commit 68f2c8c (evidence/before/gitleaks.json)",
   "business_impact": "Removing a secret from HEAD does not remove it from history",
   "fix": "Key revoked and removed; gitleaks gate on full history in CI; fingerprint documented in .gitleaksignore",
   "owner": "Platform",

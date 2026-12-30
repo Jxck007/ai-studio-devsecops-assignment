@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Security architecture and trust boundaries (fictional demo)",
+    "locale": "en",
+    "output": "security-trust-boundaries.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "Public"
+        },
+        "backend": {
+          "label": "Services"
+        },
+        "database": {
+          "label": "Data"
+        },
+        "security": {
+          "label": "Controls"
+        },
+        "messagebus": {
+          "label": "Queue"
+        },
+        "external": {
+          "label": "Actors"
+        },
+        "cloud": {
+          "label": "Ops"
+        }
+      }
+    },
+    "feedback_links": false
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "icon": "person",
+      "label": "Legit user",
+      "sublabel": "Own token, own jobs",
+      "row": 0,
+      "col": 0
+    },
+    {
+      "id": "bot",
+      "type": "external",
+      "icon": "bot",
+      "label": "Scraper / AI agent",
+      "sublabel": "High-rate automated access",
+      "row": 0,
+      "col": 1
+    },
+    {
+      "id": "attacker",
+      "type": "external",
+      "icon": "person",
+      "label": "Malicious user",
+      "sublabel": "Valid account, probes IDs",
+      "row": 0,
+      "col": 2
+    },
+    {
+      "id": "ci",
+      "type": "cloud",
+      "icon": "terminal",
+      "label": "CI release gates",
+      "sublabel": "gitleaks, pip-audit, Trivy",
+      "detail": "Blocks: secret in history, fixable dependency CVE, CRITICAL image CVE, Bandit medium+, localhost API_BASE, failing security checks.",
+      "row": 0,
+      "col": 3
+    },
+    {
+      "id": "frontend",
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "Frontend bundle",
+      "sublabel": "Public: only apiBase",
+      "detail": "Everything sent to the browser is readable; the startup guard rejects localhost or internal API_BASE.",
+      "row": 1,
+      "col": 0
+    },
+    {
+      "id": "edge",
+      "type": "security",
+      "icon": "lock",
+      "label": "Edge proxy",
+      "sublabel": "Rate limits, headers, bot filter",
+      "detail": "Per-IP 50 r/s, per-token 5 r/s, bot user-agent filter (weak), CSP and other headers, no version, /metrics returns 404.",
+      "row": 1,
+      "col": 1
+    },
+    {
+      "id": "api",
+      "type": "security",
+      "icon": "key",
+      "label": "API checks",
+      "sublabel": "Token, owner, role, throttle",
+      "detail": "Bearer token stored as SHA-256; other users' jobs return 404; admin needs role=admin (denials audited); 20 auth failures per IP per 5 min; 3 active jobs per user.",
+      "row": 1,
+      "col": 2
+    },
+    {
+      "id": "monitoring",
+      "type": "cloud",
+      "icon": "bell",
+      "label": "Security alerts",
+      "sublabel": "Auth fails, 429s, admin denied",
+      "detail": "AuthFailureSpike, AbnormalRequestVolume and ForbiddenAdminAccess rules in Prometheus; UIs bound to 127.0.0.1.",
+      "row": 1,
+      "col": 3
+    },
+    {
+      "id": "redis",
+      "type": "messagebus",
+      "icon": "queue",
+      "label": "Redis queue",
+      "sublabel": "Job ids only, no PII",
+      "row": 2,
+      "col": 1
+    },
+    {
+      "id": "workers",
+      "type": "backend",
+      "icon": "bot",
+      "label": "Workers",
+      "sublabel": "Prompt template server-side",
+      "row": 2,
+      "col": 2
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "icon": "database",
+      "label": "Postgres",
+      "sublabel": "RLS, no superuser roles",
+      "detail": "RLS on users, jobs and credit_ledger; app_api and app_worker roles; token lookup through a SECURITY DEFINER function.",
+      "row": 2,
+      "col": 3
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "internet",
+      "kind": "region",
+      "label": "Internet (untrusted)",
+      "wraps": [
+        "user",
+        "bot",
+        "attacker"
+      ]
+    },
+    {
+      "id": "ops",
+      "kind": "region",
+      "label": "Operations (localhost / VPN)",
+      "wraps": [
+        "ci",
+        "monitoring"
+      ]
+    },
+    {
+      "id": "data",
+      "kind": "security-group",
+      "label": "Private data plane",
+      "wraps": [
+        "redis",
+        "workers",
+        "postgres"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "s-user-edge",
+      "from": "user",
+      "to": "edge",
+      "label": "HTTPS in prod",
+      "variant": "emphasis"
+    },
+    {
+      "id": "s-bot-edge",
+      "from": "bot",
+      "to": "edge",
+      "label": "429 over limit",
+      "variant": "security"
+    },
+    {
+      "id": "s-att-edge",
+      "from": "attacker",
+      "to": "edge",
+      "label": "Probes job ids",
+      "variant": "security"
+    },
+    {
+      "id": "s-edge-fe",
+      "from": "edge",
+      "to": "frontend",
+      "label": "Static files"
+    },
+    {
+      "id": "s-edge-api",
+      "from": "edge",
+      "to": "api",
+      "label": "/api/* only",
+      "variant": "emphasis"
+    },
+    {
+      "id": "s-api-pg",
+      "from": "api",
+      "to": "postgres",
+      "label": "Tenant context (RLS)",
+      "variant": "security"
+    },
+    {
+      "id": "s-api-redis",
+      "from": "api",
+      "to": "redis",
+      "label": "Job id"
+    },
+    {
+      "id": "s-redis-workers",
+      "from": "redis",
+      "to": "workers",
+      "label": "Dequeue",
+      "variant": "dashed"
+    },
+    {
+      "id": "s-workers-pg",
+      "from": "workers",
+      "to": "postgres",
+      "label": "app_worker role"
+    },
+    {
+      "id": "s-api-mon",
+      "from": "api",
+      "to": "monitoring",
+      "label": "Security metrics",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "What a browser agent can see",
+      "items": [
+        "Only the public bundle and its own user's data.",
+        "Other users' jobs return 404, admin needs role=admin."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "What limits extraction",
+      "items": [
+        "Per-token and per-IP rate limits, auth-failure throttling.",
+        "A patient scraper under the limits is not stopped, only slowed."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Defense in depth",
+      "items": [
+        "Ownership is checked in the API and again by Postgres RLS."
+      ]
+    }
+  ]
+}
