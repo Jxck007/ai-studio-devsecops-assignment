@@ -1,0 +1,31 @@
+{
+  "before": {
+    "p95_generate_ms": 1073.4565014,
+    "median_generate_ms": 12.2961975,
+    "http_requests": 2464,
+    "http_failure_rate": 0,
+    "jobs_accepted": 114,
+    "jobs_succeeded": 64,
+    "job_end_to_end_p95_seconds": 169.49344999999997,
+    "k6_exit_code": 99
+  },
+  "after": {
+    "p95_generate_ms": 405.5439362,
+    "median_generate_ms": 18.07325,
+    "http_requests": 2463,
+    "http_failure_rate": 0,
+    "jobs_accepted": 113,
+    "jobs_succeeded": 63,
+    "job_end_to_end_p95_seconds": 169.8439,
+    "k6_exit_code": 0
+  },
+  "checks": {
+    "baseline_workload_finished": true,
+    "baseline_http_failure_under_1_percent": true,
+    "candidate_threshold_passed": true,
+    "candidate_p95_under_500ms": true,
+    "candidate_improved_vs_baseline": true,
+    "candidate_http_failure_under_1_percent": true,
+    "accepted_work_not_reduced_over_10_percent": true
+  }
+}

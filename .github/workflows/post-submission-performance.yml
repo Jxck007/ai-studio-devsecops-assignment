@@ -1,0 +1,56 @@
+name: post-submission performance review
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/post-submission-performance.yml'
+      - 'app/**'
+      - 'loadtest/**'
+      - 'docker-compose.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event.pull_request.head.ref == 'review/post-submission-performance-2026-12-30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4ffcdad6deebf7aebc56e3f3b05bb3642bfede96
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: repeat
+      - name: Baseline — exact submitted commit, identical stage profiling
+        working-directory: baseline
+        run: |
+          bash ../candidate/loadtest/post-submission-run.sh baseline "$GITHUB_WORKSPACE/review-results/baseline" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
+      - name: Candidate — preloaded worker, fresh database, same workload/runner
+        working-directory: candidate
+        run: |
+          bash loadtest/post-submission-run.sh candidate "$GITHUB_WORKSPACE/review-results/candidate" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
+      - name: Candidate repeat — second fresh database, same workload/runner
+        working-directory: repeat
+        run: |
+          bash ../candidate/loadtest/post-submission-run.sh repeat "$GITHUB_WORKSPACE/review-results/repeat" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
+      - name: Both candidate runs must meet p95 and accepted work gates
+        run: |
+          set +e
+          python3 candidate/loadtest/post-submission-compare.py review-results candidate
+          first=$?
+          python3 candidate/loadtest/post-submission-compare.py review-results repeat
+          second=$?
+          test "$first" -eq 0 && test "$second" -eq 0
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: post-submission-comparison
+          path: review-results

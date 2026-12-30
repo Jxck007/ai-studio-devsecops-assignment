@@ -1,6 +1,7 @@
+import os
 import time
 
-from prometheus_client import REGISTRY, Counter, Histogram
+from prometheus_client import REGISTRY, CollectorRegistry, Counter, Histogram, generate_latest, multiprocess
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from rq import Queue, Worker
 
@@ -72,4 +73,18 @@ class QueueCollector:
 
 
 def register_queue_collector(redis_conn, queue_name: str) -> None:
-    REGISTRY.register(QueueCollector(redis_conn, queue_name))
+    if not os.getenv("PROMETHEUS_MULTIPROC_DIR"):
+        REGISTRY.register(QueueCollector(redis_conn, queue_name))
+
+
+def render_metrics(redis_conn, queue_name: str) -> bytes:
+    if not os.getenv("PROMETHEUS_MULTIPROC_DIR"):
+        return generate_latest()
+    # Aggregate only process-local counters/histograms in the multiprocess registry.
+    # Queue and database statistics are global readings, not process-local gauges;
+    # expose them exactly once using a separate registry.
+    process_registry = CollectorRegistry()
+    multiprocess.MultiProcessCollector(process_registry)
+    global_registry = CollectorRegistry()
+    global_registry.register(QueueCollector(redis_conn, queue_name))
+    return generate_latest(process_registry) + generate_latest(global_registry)

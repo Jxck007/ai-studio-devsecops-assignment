@@ -8,6 +8,57 @@ workers simulate a 30-90 s generation, credits are reserved on submit, captured 
 failure. Around it: infrastructure as code, monitoring and alerts, a load test, a security review with fixes,
 CI security gates, a postmortem for the Friday incident and runbooks.
 
+## Post-submission performance follow-up — 30 December 2026 (UTC)
+
+**Independent follow-up.** The original assignment was submitted at commit
+[`4ffcdad6`](https://github.com/Jxck007/ai-studio-devsecops-assignment/commit/4ffcdad6deebf7aebc56e3f3b05bb3642bfede96).
+Its original reports and evidence are preserved; the measurements below are not part of that submission.
+
+**Target:** POST `/api/generate` p95 <500 ms without reducing accepted work or weakening authorization,
+credit handling, durability, retries, or rate limits. The final controlled test used one GitHub-hosted
+AMD EPYC runner (4 vCPU, 15 GiB RAM) with three fresh Compose stacks: exact submitted baseline,
+final candidate, and independent fresh candidate repeat. Each used the unchanged 50 synthetic concurrent users
+for four minutes, 20 workers, and 30–90 second simulated renderer with 5% failure and retry behavior.
+
+| Metric | Submitted baseline | Final candidate | Fresh repeat |
+|---|---:|---:|---:|
+| POST p95 | 1073.457 ms | **405.544 ms** | **358.276 ms** |
+| POST median | 12.296 ms | 18.073 ms | 15.992 ms |
+| HTTP requests | 2464 | 2463 | 2463 |
+| HTTP failure rate | 0% | 0% | 0% |
+| Jobs accepted | 114 | 113 | 113 |
+| Successful jobs completed within test window | 64 | 63 | 63 |
+| End-to-end job p95 (seconds) | 169.493 | 169.844 | 180.242 |
+
+**PASS in both fresh candidate runs:** 62.2% and 66.6% lower direct POST p95; both k6 exits 0,
+all seven comparison checks passed in each run, accepted work within the unchanged guard and zero HTTP failures.
+End-to-end processing remained dominated by the simulation; it did not improve consistently.
+
+The final measured code prewarms the API PostgreSQL pool, uses one connection per sequential RQ workhorse/reconciler,
+preloads job modules before ordinary RQ fork, collapses the idempotency/admission read and atomic debit/job/ledger SQL
+round trips, and uses two Uvicorn API processes with a **shared 20-ready / 30-maximum total API DB budget**
+(10/15 per process by default). Existing RLS/authentication, accounting, queue, retries, quota and durable commit
+remain unchanged; Prometheus counters/histograms aggregate across the API processes, with global queue/database
+statistics reported once. No JWT, identity-cache, PgBouncer, separate API containers, new dependencies or cloud
+infrastructure were introduced. Set `API_PROCESSES=1` to use a single API process within the same budget.
+
+Earlier experiments remain auditable: initial diagnostic 1.58 s; warm pool 1167.789→1041.417 ms (miss);
+preloaded-worker pair 1188.045→325.631 ms and direct pair 1192.072→382.431 ms (passes); subsequent
+documentation-only repeat 1290.042→845.861 ms, enhanced timing 1842.638→516.417 ms,
+and CTE-only repeats 2393.949→636.213/663.251 ms (all genuine misses). The final two-process implementation
+then passed both fresh controlled repeats; do not treat earlier different pairs as one comparison.
+
+Evidence: [dated report and performance KT](docs/post-submission-performance-review.md) ·
+[final repeated benchmark](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52779597856) ·
+[raw comparison 1](evidence/post-submission-review-2026-12-30/pair-7-two-process-repeats/comparison.json) ·
+[raw comparison 2](evidence/post-submission-review-2026-12-30/pair-7-two-process-repeats/comparison-repeat.json) ·
+[passing application-code CI (six jobs, 18 lifecycle/credit/metric assertions, 10 security checks)](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52779597869) ·
+[review PR #1](https://github.com/Jxck007/ai-studio-devsecops-assignment/pull/1).
+
+These are local, hardware-specific, repeatable under the tested conditions, not a universal latency guarantee.
+No actual renderer/GPU workload, live user traffic, real payments, production HA, real cloud deployment,
+database backup/restore or live Cloudflare integration was verified.
+
 ![System architecture](docs/diagrams/system-architecture.png)
 
 *Interactive version and editable source: `docs/diagrams/archify/system-architecture.html` and
@@ -110,8 +161,11 @@ regression check **blocks** the release. HIGH image vulnerabilities and Bandit l
 
 - Single host; no database replicas or backups. Cloudflare is documented as the production edge but not
   configured live (needs a real domain); the nginx edge is the tested stand-in.
-- The p95 latency of the first burst of 50 simultaneous submissions is 814 ms on one API process; the fix
-  (more API processes / PgBouncer) is described but not done.
+- At the submitted commit, the realistic-load POST p95 was 814 ms on one API process; the original report
+  proposed API replicas/PgBouncer, which were not implemented. The independent follow-up above instead measured
+  405.544 and 358.276 ms in two fresh direct same-runner comparisons using warmed pools, worker preloading,
+  combined SQL, and two API processes. The historical
+  814 ms result remains in the original report and is not a comparable direct baseline.
 - 9 HIGH busybox findings remain in the nginx 1.30 Alpine image (no CRITICAL).
 - Generation is simulated with `sleep`.
 

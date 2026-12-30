@@ -3,16 +3,17 @@ import logging
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 import redis
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, Field
 from rq import Queue, Retry, Worker
 
 from . import credits, metrics, ratelimit
-from .db import tx
+from .db import close_pool, pool, tx
 from .logging_conf import job_id_var, log, request_id_var, setup
 
 logger = setup("api")
@@ -32,7 +33,19 @@ redis_conn = redis.from_url(REDIS_URL)
 queue = Queue(QUEUE_NAME, connection=redis_conn)
 metrics.register_queue_collector(redis_conn, QUEUE_NAME)
 
-app = FastAPI(title="AI content studio (demo)", docs_url=None, redoc_url=None, openapi_url=None)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Populate the configured minimum before starting the HTTP listener. This moves the
+    # first database connection setup out of the first wave of customer requests.
+    try:
+        pool().wait(timeout=30)
+        yield
+    finally:
+        close_pool()
+
+
+app = FastAPI(title="AI content studio (demo)", docs_url=None, redoc_url=None,
+              openapi_url=None, lifespan=lifespan)
 
 
 def route_template(request: Request) -> str:
@@ -159,7 +172,7 @@ def ready():
 
 @app.get("/metrics")
 def prom_metrics():
-    return PlainTextResponse(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return PlainTextResponse(metrics.render_metrics(redis_conn, QUEUE_NAME), media_type=CONTENT_TYPE_LATEST)
 
 
 # ---------- generation ----------
@@ -191,31 +204,29 @@ def generate(
     if len(key) > 100:
         raise HTTPException(400, "idempotency key too long")
     with tx(user.id) as cur:
+        # Read both idempotency and per-tenant admission state in a single DB round trip.
+        # The left join retains one row even when the idempotency key is absent.
         cur.execute(
-            "SELECT * FROM jobs WHERE user_id = %s AND idempotency_key = %s", (user.id, key)
+            "SELECT j.*, active.n AS active_job_count FROM ("
+            "SELECT count(*) AS n FROM jobs "
+            "WHERE user_id = %s AND status IN ('queued', 'running')"
+            ") active LEFT JOIN jobs j ON j.user_id = %s AND j.idempotency_key = %s",
+            (user.id, user.id, key),
         )
-        existing = cur.fetchone()
-        if existing:
-            log(logger, logging.INFO, "idempotent replay", job=str(existing["id"]))
-            return job_view(existing)
+        state = cur.fetchone()
+        if state["id"] is not None:
+            log(logger, logging.INFO, "idempotent replay", job=str(state["id"]))
+            return job_view(state)
         # Admission control: bounded work per user and a global back-pressure limit.
-        cur.execute(
-            "SELECT count(*) AS n FROM jobs WHERE user_id = %s AND status IN ('queued', 'running')",
-            (user.id,),
-        )
-        if cur.fetchone()["n"] >= MAX_ACTIVE_JOBS_PER_USER:
+        if state["active_job_count"] >= MAX_ACTIVE_JOBS_PER_USER:
             raise too_many("active_jobs", 30)
         if queue.count >= MAX_QUEUE_LENGTH:
             metrics.RATE_LIMITED.labels("queue_full").inc()
             raise HTTPException(503, "generation queue is full, try again shortly", headers={"Retry-After": "60"})
-        cur.execute(
-            "INSERT INTO jobs (user_id, idempotency_key, prompt, cost, request_id) "
-            "VALUES (%s, %s, %s, %s, %s) RETURNING *",
-            (user.id, key, body.prompt, GENERATION_COST, request_id_var.get()),
-        )
-        job = cur.fetchone()
         try:
-            credits.reserve(cur, user.id, str(job["id"]), GENERATION_COST)
+            job = credits.create_and_reserve(
+                cur, user.id, key, body.prompt, GENERATION_COST, request_id_var.get()
+            )
         except credits.InsufficientCredits:
             raise HTTPException(402, "insufficient credits")
     job_id = str(job["id"])
