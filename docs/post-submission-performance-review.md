@@ -37,4 +37,27 @@ The p95 improved 10.8%, but the 500ms gate failed. The candidate's pool wait obs
 
 In experiment 1, the first normal RQ workhorses did not enter the generation function until roughly 1.2–1.5 seconds after the first accepted jobs, overlapping the slow API burst. The [official RQ worker performance notes](https://python-rq.org/docs/workers/) explain that standard workers import job libraries after each fork; preloading those modules before the work loop avoids repeated setup. The next candidate retains ordinary fork isolation, retries, scheduling and exactly the same simulated workload; it imports the job module in the idle worker parent, without opening a database connection there. This is not SimpleWorker or a reduced workload.
 
-The next paired run uses the warm-pool commit as its explicit comparison baseline and adds the same request-phase timing and host/worker CPU diagnostics to both variants. Results pending. Do not promote or claim the target unless the actual measured gate passes. To compare final code directly to the submitted baseline, repeat both on the same runner. One run is not statistical proof.
+[Paired run 52765595198](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52765595198), artifact 18247986062, 30 Dec UTC. Both variants freshly built on the same hosted runner, original 50-VU × 4-minute workload. The warm-pool commit is the baseline for **this pair**, not the original submission.
+
+| Metric | Warmed pools | Warmed pools + preloaded RQ |
+|---|---:|---:|
+| POST p95 | 1188.045 ms | **325.631 ms** |
+| POST median | 10.425 ms | 10.945 ms |
+| HTTP requests / failure rate | 2462 / 0% | 2463 / 0% |
+| Accepted / successful completed in window | 112 / 62 | 113 / 63 |
+| End-to-end p95 | 174.965 s | 185.211 s |
+| First 50 API-internal p95 | 927.805 ms | 291.375 ms |
+| Auth dispatch offset p95 | 277.748 ms | 86.172 ms |
+| Auth duration p95 | 164.565 ms | 55.925 ms |
+| Submit duration p95 | 366.071 ms | 128.476 ms |
+| Enqueue duration p95 | 86.236 ms | 22.381 ms |
+| Earliest generation start after first accept | ~1.12 s | ~89 ms |
+| Maximum sampled individual worker CPU | 19.81% | 2.56% |
+
+**Target achieved in this paired run.** POST p95 reduced 72.6% versus the same-runner warmed baseline; all seven comparison gates passed, k6 candidate exit 0. E2E job latency did not improve (random simulated render/queue times; this is a submission endpoint improvement). No user traffic, live videos or real payments. The candidate logged four simulated failures scheduled for retry and at least one corresponding retry start in the 4-minute window. All six original CI jobs passed on candidate in [run 52765595598](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52765595598).
+
+Raw k6 JSON and comparison JSON for both paired experiments are copied unchanged into the new `evidence/post-submission-review-2026-12-30/` directory. Full logs, environment and profiling remain in the linked artifacts. Existing submission evidence remains untouched.
+
+## Direct verification repeat
+
+The review workflow now compares the original submitted commit directly to the final unchanged warm-pool + preloading implementation, using another same-runner pair. This is an independent repeat to check reproducibility; results in that workflow's artifact and PR description. The already successful pair is evidence, not proof of production capacity. Do not promote the review branch or claim benchmark results as part of the original submitted assignment.
