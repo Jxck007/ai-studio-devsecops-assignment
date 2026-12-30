@@ -7,10 +7,12 @@ profile=${3:?absolute instrumentation path}
 mkdir -p "$out"
 sampler=""
 cpu=""
+host=""
 cleanup() {
   if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; fi
   if [ -n "$cpu" ]; then kill "$cpu" 2>/dev/null || true; wait "$cpu" 2>/dev/null || true; fi
-  docker compose logs --no-color api worker reconciler > "$out/compose-logs.txt" 2>&1 || true
+  if [ -n "$host" ]; then kill "$host" 2>/dev/null || true; wait "$host" 2>/dev/null || true; fi
+  docker compose logs --no-color edge api worker reconciler > "$out/compose-logs.txt" 2>&1 || true
   docker compose down -v || true  # Disposable synthetic environment ONLY.
 }
 trap cleanup EXIT
@@ -42,8 +44,10 @@ chmod a+w "evidence/$label"
 ) > "$out/postgres-waits.txt" 2>&1 &
 sampler=$!
 # Continuous 1s-ish sampling, not exact burst profiling.
-docker stats --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' studio-api-1 studio-postgres-1 studio-redis-1 > "$out/container-stats.txt" 2>&1 &
+docker stats --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' > "$out/container-stats.txt" 2>&1 &
 cpu=$!
+vmstat 1 > "$out/host-cpu.txt" 2>&1 &
+host=$!
 set +e
 ./loadtest/run.sh "$label" 4m realistic.js 2>&1 | tee "$out/k6-console.txt"
 status=${PIPESTATUS[0]}

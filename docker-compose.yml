@@ -71,7 +71,7 @@ services:
   worker:
     image: studio/app:${APP_TAG:-latest}
     pull_policy: never
-    command: ["rq", "worker", "--url", "redis://redis:6379/0", "--with-scheduler", "generation"]
+    command: ["python", "-m", "studio.rq_worker"]
     environment:
       <<: *app-env
       DATABASE_URL: postgresql://app_worker:${WORKER_DB_PASSWORD}@postgres:5432/studio

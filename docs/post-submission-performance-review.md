@@ -16,4 +16,25 @@ Warm the configurable API pool before HTTP startup (min 20, max 30 by default; c
 
 The paired benchmark runs baseline and candidate sequentially on the same GitHub runner, rebuilding and deleting only disposable synthetic volumes between variants; it uses the unchanged original 50-user realistic workload. Both receive identical temporary profiling instrumentation. Raw k6 output, JSON, environment, CPU/memory, PostgreSQL wait states and API histograms are retained in the new workflow artifact. The comparison fails if candidate p95 is not <500ms, not better than baseline, HTTP failure rate is >=1%, accepted work drops >10% or k6 reports failure. Standard preexisting CI separately checks integration and security.
 
-Results pending. Do not promote this draft or claim the p95 goal is reached until the actual receipt confirms it. One paired run is not statistical proof; repeat and validate on intended deployment hardware.
+## Paired experiment 1: submitted baseline vs warmed pools
+
+[Actions run 52763347474](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52763347474), artifact 18247500321, UTC 30 Dec. Same runner and workload, fresh stack for both variants.
+
+| Metric | Baseline | Warmed pools |
+|---|---:|---:|
+| POST p95 | 1167.789 ms | 1041.417 ms |
+| POST median | 12.016 ms | 15.019 ms |
+| HTTP requests / failure rate | 2462 / 0% | 2465 / 0% |
+| Accepted / completed successful | 112 / 62 | 115 / 65 |
+| End-to-end p95 | 179.787 s | 190.242 s |
+| Aggregate API DB pool wait | 3.117 s | 0.150 s |
+| Maximum sampled idle worker-role sessions | 63 | 21 |
+| First 50 completed API POSTs, API-internal p95 | 916 ms | 736 ms |
+
+The p95 improved 10.8%, but the 500ms gate failed. The candidate's pool wait observations were all within 50ms, and no PostgreSQL lock waits were sampled, so a bigger pool or PgBouncer is not supported by this evidence. Most subsequent API responses were fast (p95 15–22ms). All 12 lifecycle/credit checks and 10 security regression checks passed on the warm-pool candidate in [CI run 52763347459](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52763347459) (artifact 18247215103).
+
+## Paired experiment 2: warmed pools vs preloaded worker
+
+In experiment 1, the first normal RQ workhorses did not enter the generation function until roughly 1.2–1.5 seconds after the first accepted jobs, overlapping the slow API burst. The [official RQ worker performance notes](https://python-rq.org/docs/workers/) explain that standard workers import job libraries after each fork; preloading those modules before the work loop avoids repeated setup. The next candidate retains ordinary fork isolation, retries, scheduling and exactly the same simulated workload; it imports the job module in the idle worker parent, without opening a database connection there. This is not SimpleWorker or a reduced workload.
+
+The next paired run uses the warm-pool commit as its explicit comparison baseline and adds the same request-phase timing and host/worker CPU diagnostics to both variants. Results pending. Do not promote or claim the target unless the actual measured gate passes. To compare final code directly to the submitted baseline, repeat both on the same runner. One run is not statistical proof.

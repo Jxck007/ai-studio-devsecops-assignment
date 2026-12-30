@@ -19,17 +19,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4ffcdad6deebf7aebc56e3f3b05bb3642bfede96
+          ref: 5d74beef5bb4957ebb745b0ca2a8e7637a6568ae
           path: baseline
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: candidate
-      - name: Baseline — exact submitted commit, ephemeral instrumentation
+      - name: Baseline — first warm-pool candidate, identical stage profiling
         working-directory: baseline
         run: |
           bash ../candidate/loadtest/post-submission-run.sh baseline "$GITHUB_WORKSPACE/review-results/baseline" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
-      - name: Candidate — fresh database, identical workload/runner
+      - name: Candidate — preloaded worker, fresh database, same workload/runner
         working-directory: candidate
         run: |
           bash loadtest/post-submission-run.sh candidate "$GITHUB_WORKSPACE/review-results/candidate" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
