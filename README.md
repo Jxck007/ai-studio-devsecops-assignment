@@ -8,6 +8,47 @@ workers simulate a 30-90 s generation, credits are reserved on submit, captured 
 failure. Around it: infrastructure as code, monitoring and alerts, a load test, a security review with fixes,
 CI security gates, a postmortem for the Friday incident and runbooks.
 
+## Post-submission performance follow-up — 30 December 2026 (UTC)
+
+**Review branch only.** This section records an independent improvement made after the assignment was submitted.
+The submitted baseline remains commit [`4ffcdad6`](https://github.com/Jxck007/ai-studio-devsecops-assignment/commit/4ffcdad6deebf7aebc56e3f3b05bb3642bfede96).
+The original assignment reports, findings and evidence below are preserved; these new results are not part of that submission.
+
+The target was **POST `/api/generate` p95 <500 ms**, without reducing accepted work or weakening authorization,
+credit handling, retries, or rate limits. A direct comparison on a single GitHub-hosted AMD EPYC runner
+(4 vCPU, 15 GiB RAM) used fresh Docker Compose stacks, 50 concurrent synthetic users for four minutes,
+20 workers, and the original 30–90 second simulated renderer with 5% failure and retry behavior.
+
+| Metric | Submitted baseline | Performance follow-up |
+|---|---:|---:|
+| POST p95 | 1192.072 ms | **382.431 ms** |
+| POST median | 10.762 ms | 10.758 ms |
+| HTTP requests | 2464 | 2471 |
+| HTTP failure rate | 0% | 0% |
+| Jobs accepted | 114 | 121 |
+| Jobs successfully completed within test window | 64 | 71 |
+| End-to-end job p95 (seconds) | 198.705 | 165.166 |
+
+**PASS — 67.9% lower POST p95**, all seven performance comparison gates passed, k6 exit 0.
+A separate paired test on another runner, comparing warmed pools against warmed pools plus preloaded RQ
+workers, measured 1188.045 ms → **325.631 ms**. That is a distinct experiment, not the direct submitted-baseline result.
+
+Changes: prewarm the API's configurable PostgreSQL pool (default 20 ready / 30 maximum);
+use a single connection per sequential RQ workhorse/reconciler; preload the job module in the regular
+forking worker parent without opening a database connection there. Existing RQ isolation, scheduling, retries,
+authorization/RLS, accounting, quotas and workload are unchanged. No JWT, identity-cache, PgBouncer, API replicas,
+new dependencies or cloud infrastructure were introduced.
+
+Evidence: [dated report and performance KT](docs/post-submission-performance-review.md) ·
+[direct benchmark run](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52767667634) ·
+[direct raw comparison JSON](evidence/post-submission-review-2026-12-30/pair-3-submitted-vs-final/comparison.json) ·
+[passing code CI (six jobs)](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52767667432) ·
+[draft review PR #1](https://github.com/Jxck007/ai-studio-devsecops-assignment/pull/1).
+
+These are local, hardware-specific measurements of an asynchronous submission endpoint, not actual video rendering,
+a production deployment, or a universal latency guarantee. End-to-end job times vary with simulated render durations,
+retries and queueing. No live user traffic, real payments, GPU testing, production HA or actual Cloudflare deployment.
+
 ![System architecture](docs/diagrams/system-architecture.png)
 
 *Interactive version and editable source: `docs/diagrams/archify/system-architecture.html` and
@@ -110,8 +151,10 @@ regression check **blocks** the release. HIGH image vulnerabilities and Bandit l
 
 - Single host; no database replicas or backups. Cloudflare is documented as the production edge but not
   configured live (needs a real domain); the nginx edge is the tested stand-in.
-- The p95 latency of the first burst of 50 simultaneous submissions is 814 ms on one API process; the fix
-  (more API processes / PgBouncer) is described but not done.
+- At the submitted commit, the realistic-load POST p95 was 814 ms on one API process; the original report
+  proposed API replicas/PgBouncer, which were not implemented. The independent follow-up above instead measured
+  382.431 ms on a direct same-runner comparison using warmed pools and worker module preloading. The historical
+  814 ms result remains in the original report and is not a comparable direct baseline.
 - 9 HIGH busybox findings remain in the nginx 1.30 Alpine image (no CRITICAL).
 - Generation is simulated with `sleep`.
 

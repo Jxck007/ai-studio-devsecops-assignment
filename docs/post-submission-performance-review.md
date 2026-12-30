@@ -56,8 +56,37 @@ In experiment 1, the first normal RQ workhorses did not enter the generation fun
 
 **Target achieved in this paired run.** POST p95 reduced 72.6% versus the same-runner warmed baseline; all seven comparison gates passed, k6 candidate exit 0. E2E job latency did not improve (random simulated render/queue times; this is a submission endpoint improvement). No user traffic, live videos or real payments. The candidate logged four simulated failures scheduled for retry and at least one corresponding retry start in the 4-minute window. All six original CI jobs passed on candidate in [run 52765595598](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52765595598).
 
-Raw k6 JSON and comparison JSON for both paired experiments are copied unchanged into the new `evidence/post-submission-review-2026-12-30/` directory. Full logs, environment and profiling remain in the linked artifacts. Existing submission evidence remains untouched.
+Raw k6 JSON and comparison JSON for the first two paired experiments are copied unchanged into the new `evidence/post-submission-review-2026-12-30/` directory. Full logs, environment and profiling remain in the linked artifacts. Existing submission evidence remains untouched.
 
 ## Direct verification repeat
 
-The review workflow now compares the original submitted commit directly to the final unchanged warm-pool + preloading implementation, using another same-runner pair. This is an independent repeat to check reproducibility; results in that workflow's artifact and PR description. The already successful pair is evidence, not proof of production capacity. Do not promote the review branch or claim benchmark results as part of the original submitted assignment.
+[Direct run 52767667634](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52767667634), artifact 18249075635, UTC 30 Dec. This independent repeat compares the exact submitted commit to the final unchanged warmed-pool + preloaded RQ implementation on the same AMD EPYC GitHub-hosted runner (4 vCPU, 15 GiB). Fresh stack for each variant, identical 50-VU × 4-minute workload; same 20 workers, simulation settings and stage instrumentation. The earlier successful 325.631 ms result used a warmed-pool baseline on a different runner, so it must not be substituted for the direct result.
+
+| Metric | Exact submitted baseline | Final improvement |
+|---|---:|---:|
+| POST /api/generate p95 | 1192.072 ms | **382.431 ms** |
+| POST median | 10.762 ms | 10.758 ms |
+| HTTP requests / failure rate | 2464 / 0% | 2471 / 0% |
+| Accepted / successful completed in window | 114 / 64 | 121 / 71 |
+| End-to-end p95 | 198.705 s | 165.166 s |
+| First 50 API-internal POST p95 | 1019.710 ms | 316.150 ms |
+| Auth dispatch offset p95 | 362.665 ms | 102.458 ms |
+| Auth duration p95 | 294.219 ms | 75.158 ms |
+| Submit duration p95 | 498.152 ms | 184.969 ms |
+| Enqueue duration p95 | 89.953 ms | 30.327 ms |
+| Earliest worker generation start after first accept | ~1.201 s | ~140 ms |
+
+**PASS:** 67.9% lower direct POST p95, 382.431 ms <500 ms; k6 exit 99→0 and all seven comparison gates passed. Accepted jobs and completed successes increased, with 0% HTTP failure on both runs. This confirms the target for a second paired run, not a guarantee of production performance. End-to-end latency varied because rendering is simulated and random; do not claim a production renderer speedup.
+
+Direct original k6 summary JSON and comparison JSON are copied unchanged into [pair 3 evidence](../evidence/post-submission-review-2026-12-30/pair-3-submitted-vs-final/). The full run artifact contains logs, CPU and memory sampling, PostgreSQL wait states, timing histograms and hardware metadata. [Code CI run 52767667432](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52767667432) passed all six original jobs, including 12 lifecycle/credit checks and 10 security checks. The application code was unchanged by this documentation-only final update.
+
+## Knowledge transfer: explain the performance fix
+
+- **What the benchmark tested:** p95 is the 95th percentile of HTTP submit duration, not average latency or generation time. POST should acknowledge the queued job quickly; the worker can take 30–90 seconds or more with queueing/retries. Keep 50 separate virtual users, request behavior, renderer simulation, worker count, per-user limits, accounting, and hardware identical for each A/B pair.
+- **What a pool solves:** establishing a database connection costs setup time. Reusing connections avoids doing that for each request. Before the change the API pool lazily created connections with minimum 2, and each sequential forked worker could leave multiple idle sessions. `app/studio/db.py` now guards pool initialization with a lock, limits minimum to configured maximum, and closes the API pool at shutdown. The FastAPI lifespan waits for the configured minimum before accepting HTTP; default API min 20/max 30 in Compose. Workhorses and the reconciler use min 1/max 1 because transactions are sequential. RLS identity remains transaction-local.
+- **Do not blindly increase pool size:** PostgreSQL has a finite `max_connections`; budget every API replica's maximum, concurrent workhorses, reconcilers, migrations/monitoring, and administrative headroom. In this demo, 20 concurrent sequential workers plus one reconciler and at most 30 API connections imply about 51 potential app-role sessions (excluding transient startup/admin/other connections). This is a rough budget, not a measured hard global cap; increase replicas only with a connection budget and measurement. The first paired run reduced pool wait from 3.117 s to 0.150 s aggregate and observed idle worker-role sessions from 63 to 21, but p95 remained above target. A larger pool or PgBouncer was therefore not justified by those samples.
+- **Why preload RQ:** normal `rq worker` launches a workhorse using fork, then ordinarily imports the job modules inside that child. With 20 nearly simultaneous jobs, repeated import/setup competed with the API burst. The new `app/studio/rq_worker.py` imports `studio.worker` in the idle parent before the normal worker starts listening. Modules can be inherited via fork/copy-on-write; no live database pool or socket is opened in the parent. Each child still obtains its own database session, forks normally, retains RQ scheduler/retries, and runs the same function. Do not replace isolation with SimpleWorker just to win a benchmark.
+- **How to diagnose rather than guess:** inspect the p95 and accepted/completed counts, split timing into auth dispatch, auth, submission, enqueue, connection wait and transaction residence; correlate worker starts, CPU and DB wait states by timestamps/request IDs. The first iteration improved connection wait but missed the target; no lock waits were sampled (absence of a sample is not proof of absence). The second iteration addressed the observed burst overlap and per-fork setup, with much lower worker-start latency and API stage timings. Test each change against a fresh baseline and retain failed as well as successful evidence.
+- **What would be next in production:** verify against real renderer, actual traffic and target infrastructure with repeated workloads, budget GPU/CPU and database connections, test backups/restore, HA, queue durability and billing race/failure cases, provision TLS and managed secrets, measure SLOs and alerts. The local synthetic test does not verify any of these. No JWT/cache/PgBouncer or API replicas were needed to meet this target. No production deployment or resubmission occurred.
+
+Do not promote this draft or present these measurements as part of the original submitted assignment.
