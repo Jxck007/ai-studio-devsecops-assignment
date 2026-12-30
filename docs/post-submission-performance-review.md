@@ -80,6 +80,22 @@ Raw k6 JSON and comparison JSON for the first two paired experiments are copied 
 
 Direct original k6 summary JSON and comparison JSON are copied unchanged into [pair 3 evidence](../evidence/post-submission-review-2026-12-30/pair-3-submitted-vs-final/). The full run artifact contains logs, CPU and memory sampling, PostgreSQL wait states, timing histograms and hardware metadata. [Code CI run 52767667432](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52767667432) passed all six original jobs, including 12 lifecycle/credit checks and 10 security checks. The application code was unchanged by this documentation-only final update.
 
+## Automatic documentation-only repeat — threshold miss
+
+[Run 52770848262](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52770848262), artifact 18250695376, repeated the exact submitted commit versus identical final application code after a documentation-only change. Both variants completed and generated valid raw results.
+
+| Metric | Submitted baseline | Unchanged candidate |
+|---|---:|---:|
+| POST p95 | 1290.042 ms | 845.861 ms |
+| POST median | 15.543 ms | 17.635 ms |
+| HTTP requests / failure rate | 2469 / 0% | 2467 / 0% |
+| Accepted / successful completed | 119 / 69 | 117 / 67 |
+| E2E p95 | 171.185 s | 178.844 s |
+
+This was a genuine 34.4% improvement but **missed the 500 ms threshold**, with k6 exit 99. All other comparison conditions passed and [standard CI 52770848290](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52770848290) passed all six jobs. The earlier 325.631 and 382.431 ms passes are genuine; this miss proves the target is not consistently reproducible yet. [Raw repeat evidence](../evidence/post-submission-review-2026-12-30/pair-4-docs-only-repeat/comparison.json) is preserved unchanged.
+
+The first 50 API-internal requests had p95 1147.21→776.95ms, preloaded worker start delay ~1.316s→95ms; pool acquisition all ≤50ms in candidate, tenant transaction residence before commit all ≤200ms; auth dispatch and workhorse CPU improved. Candidate submit phase p95 694.06ms versus baseline 544.81ms, enqueue ~95ms. Existing timing excludes commit/pool-return latency. No heavyweight lock waits sampled; worker WALSync and host I/O wait sampled, but no exact causal attribution. Investigate transaction context exit, individual fixed-category SQL timings, WAL counters and request-stage scheduling before choosing another change. No weakening of durability, authorization, quota or accounting, no workload reduction.
+
 ## Knowledge transfer: explain the performance fix
 
 - **What the benchmark tested:** p95 is the 95th percentile of HTTP submit duration, not average latency or generation time. POST should acknowledge the queued job quickly; the worker can take 30–90 seconds or more with queueing/retries. Keep 50 separate virtual users, request behavior, renderer simulation, worker count, per-user limits, accounting, and hardware identical for each A/B pair.

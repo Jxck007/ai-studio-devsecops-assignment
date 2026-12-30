@@ -32,6 +32,9 @@ credit handling, retries, or rate limits. A direct comparison on a single GitHub
 **PASS — 67.9% lower POST p95**, all seven performance comparison gates passed, k6 exit 0.
 A separate paired test on another runner, comparing warmed pools against warmed pools plus preloaded RQ
 workers, measured 1188.045 ms → **325.631 ms**. That is a distinct experiment, not the direct submitted-baseline result.
+A later documentation-only [automatic repeat](https://github.com/Jxck007/ai-studio-devsecops-assignment/actions/runs/52770848262)
+measured 1290.042 ms → **845.861 ms**, with 0% HTTP failures but a genuine p95 threshold miss. The application
+code was identical. Consistent sub-500 ms performance is not yet established; the unsuccessful run is retained.
 
 Changes: prewarm the API's configurable PostgreSQL pool (default 20 ready / 30 maximum);
 use a single connection per sequential RQ workhorse/reconciler; preload the job module in the regular
