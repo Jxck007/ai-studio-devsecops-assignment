@@ -6,87 +6,37 @@ on:
       - '.github/workflows/post-submission-performance.yml'
       - 'app/**'
       - 'loadtest/**'
+      - 'docker-compose.yml'
 
 permissions:
   contents: read
 
 jobs:
-  baseline:
+  compare:
     if: github.event.pull_request.head.ref == 'review/post-submission-performance-2026-12-30'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 4ffcdad6deebf7aebc56e3f3b05bb3642bfede96
-      - name: Instrument submitted baseline in ephemeral checkout only
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      - name: Baseline — exact submitted commit, ephemeral instrumentation
+        working-directory: baseline
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("app/studio/db.py")
-          s = p.read_text()
-          s = s.replace("import os", "import os\nimport time\nfrom prometheus_client import Histogram, Counter")
-          s = s.replace("_pool: ConnectionPool | None = None", """_pool: ConnectionPool | None = None
-          WAIT = Histogram("review_db_pool_wait_seconds", "Pool acquisition time", ["scope"], buckets=(.001,.005,.01,.025,.05,.1,.2,.3,.5,.75,1,2,5))
-          TX = Histogram("review_db_transaction_seconds", "DB transaction residence time", ["scope"], buckets=(.001,.005,.01,.025,.05,.1,.2,.3,.5,.75,1,2,5))
-          INIT = Counter("review_db_pool_initializations_total", "Pool initializations")
-          """)
-          s = s.replace("        _pool = ConnectionPool(", "        INIT.inc()\n        _pool = ConnectionPool(")
-          s = s.replace("    with pool().connection() as conn:", """    scope = "tenant" if user_id is not None else "system"
-              started = time.perf_counter()
-              with pool().connection() as conn:
-                  WAIT.labels(scope).observe(time.perf_counter()-started)
-                  entered = time.perf_counter()""")
-          s = s.replace("                yield cur", "                try:\n                    yield cur\n                finally:\n                    TX.labels(scope).observe(time.perf_counter()-entered)")
-          p.write_text(s)
-          compile(s, str(p), "exec")
-          PY
-      - name: Fresh stack matching original realistic workload settings
+          bash ../candidate/loadtest/post-submission-run.sh baseline "$GITHUB_WORKSPACE/review-results/baseline" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
+      - name: Candidate — fresh database, identical workload/runner
+        working-directory: candidate
         run: |
-          ./scripts/gen-env.sh > .env
-          printf '\nWORKER_REPLICAS=20\nDB_POOL_MAX=30\n' >> .env
-          mkdir -p evidence/post-submission-baseline
-          {
-            date -u
-            git rev-parse HEAD
-            lscpu
-            free -h
-            docker version
-            docker compose version
-          } > evidence/post-submission-baseline/environment.txt
-          docker compose up -d --build
-          ./scripts/smoke-test.sh
-      - name: Sample CPU, memory and PostgreSQL wait states while running published 50 VU 4m workload
-        run: |
-          set -u
-          dir=evidence/post-submission-baseline
-          (
-            for i in $(seq 1 85); do
-              date -u +%FT%TZ
-              docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' studio-api-1 studio-postgres-1 studio-redis-1 || true
-              docker compose exec -T postgres psql -U postgres -d studio -At -c "SELECT usename, state, wait_event_type, wait_event, count(*) FROM pg_stat_activity WHERE datname='studio' GROUP BY 1,2,3,4 ORDER BY 1,2,3,4" || true
-              sleep 2
-            done
-          ) > "$dir/resource-samples.txt" 2>&1 &
-          sampler=$!
-          set +e
-          ./loadtest/run.sh post-submission-baseline 4m realistic.js
-          status=$?
-          kill "$sampler" 2>/dev/null || true
-          wait "$sampler" 2>/dev/null || true
-          echo "$status" > "$dir/k6-exit-code.txt"
-          docker compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics', timeout=10).read().decode())" > "$dir/api-metrics.txt"
-          grep '^review_db_' "$dir/api-metrics.txt" || true
-          test -s "$dir/k6-realistic-summary.json"
-      - if: always()
-        name: Collect synthetic-only stack logs
-        run: |
-          mkdir -p evidence/post-submission-baseline
-          docker compose logs --no-color api worker reconciler > evidence/post-submission-baseline/compose-logs.txt || true
+          bash loadtest/post-submission-run.sh candidate "$GITHUB_WORKSPACE/review-results/candidate" "$GITHUB_WORKSPACE/candidate/loadtest/post-submission-profile.py"
+      - name: Compare p95 and accepted work
+        run: python3 candidate/loadtest/post-submission-compare.py review-results
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: post-submission-baseline
-          path: evidence/post-submission-baseline
-      - if: always()
-        run: docker compose down -v
+          name: post-submission-comparison
+          path: review-results

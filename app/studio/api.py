@@ -3,6 +3,7 @@ import logging
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 import redis
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 from rq import Queue, Retry, Worker
 
 from . import credits, metrics, ratelimit
-from .db import tx
+from .db import close_pool, pool, tx
 from .logging_conf import job_id_var, log, request_id_var, setup
 
 logger = setup("api")
@@ -32,7 +33,19 @@ redis_conn = redis.from_url(REDIS_URL)
 queue = Queue(QUEUE_NAME, connection=redis_conn)
 metrics.register_queue_collector(redis_conn, QUEUE_NAME)
 
-app = FastAPI(title="AI content studio (demo)", docs_url=None, redoc_url=None, openapi_url=None)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Populate the configured minimum before starting the HTTP listener. This moves the
+    # first database connection setup out of the first wave of customer requests.
+    try:
+        pool().wait(timeout=30)
+        yield
+    finally:
+        close_pool()
+
+
+app = FastAPI(title="AI content studio (demo)", docs_url=None, redoc_url=None,
+              openapi_url=None, lifespan=lifespan)
 
 
 def route_template(request: Request) -> str:

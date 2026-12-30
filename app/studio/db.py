@@ -1,23 +1,41 @@
 import os
 from contextlib import contextmanager
+from threading import Lock
 
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 _pool: ConnectionPool | None = None
+_pool_lock = Lock()
 
 
 def pool() -> ConnectionPool:
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(
-            conninfo=os.environ["DATABASE_URL"],
-            min_size=2,
-            max_size=int(os.getenv("DB_POOL_MAX", "10")),
-            kwargs={"row_factory": dict_row, "autocommit": False},
-            open=True,
-        )
+        with _pool_lock:
+            if _pool is None:
+                maximum = int(os.getenv("DB_POOL_MAX", "10"))
+                minimum = min(int(os.getenv("DB_POOL_MIN", "2")), maximum)
+                if maximum < 1 or minimum < 1:
+                    raise ValueError("database pool sizes must be positive")
+                _pool = ConnectionPool(
+                    conninfo=os.environ["DATABASE_URL"],
+                    min_size=minimum,
+                    max_size=maximum,
+                    num_workers=min(3, maximum),
+                    kwargs={"row_factory": dict_row, "autocommit": False},
+                    open=True,
+                )
     return _pool
+
+
+def close_pool() -> None:
+    """Close the process-local pool after API shutdown."""
+    global _pool
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
 
 
 @contextmanager

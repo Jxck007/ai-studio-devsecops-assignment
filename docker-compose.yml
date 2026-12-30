@@ -57,6 +57,7 @@ services:
       MAX_ACTIVE_JOBS_PER_USER: ${MAX_ACTIVE_JOBS_PER_USER:-3}
       MAX_QUEUE_LENGTH: ${MAX_QUEUE_LENGTH:-500}
       DB_POOL_MAX: ${DB_POOL_MAX:-30}
+      DB_POOL_MIN: ${DB_POOL_MIN:-20}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health/live')"]
       interval: 10s
@@ -74,6 +75,9 @@ services:
     environment:
       <<: *app-env
       DATABASE_URL: postgresql://app_worker:${WORKER_DB_PASSWORD}@postgres:5432/studio
+      # One sequential RQ workhorse/reconcile loop needs only one database session.
+      DB_POOL_MIN: 1
+      DB_POOL_MAX: 1
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -88,6 +92,9 @@ services:
     environment:
       <<: *app-env
       DATABASE_URL: postgresql://app_worker:${WORKER_DB_PASSWORD}@postgres:5432/studio
+      # One sequential RQ workhorse/reconcile loop needs only one database session.
+      DB_POOL_MIN: 1
+      DB_POOL_MAX: 1
     depends_on:
       postgres: { condition: service_healthy }
     networks: [data]
