@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import redis
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, Field
 from rq import Queue, Retry, Worker
 
@@ -172,7 +172,7 @@ def ready():
 
 @app.get("/metrics")
 def prom_metrics():
-    return PlainTextResponse(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return PlainTextResponse(metrics.render_metrics(redis_conn, QUEUE_NAME), media_type=CONTENT_TYPE_LATEST)
 
 
 # ---------- generation ----------

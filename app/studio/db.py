@@ -14,10 +14,15 @@ def pool() -> ConnectionPool:
     if _pool is None:
         with _pool_lock:
             if _pool is None:
+                # API pool budgets apply across all Uvicorn processes, not per process.
+                # RQ/reconciler have no API_PROCESSES setting and retain their own budget.
                 maximum = int(os.getenv("DB_POOL_MAX", "10"))
                 minimum = min(int(os.getenv("DB_POOL_MIN", "2")), maximum)
-                if maximum < 1 or minimum < 1:
-                    raise ValueError("database pool sizes must be positive")
+                processes = int(os.getenv("API_PROCESSES", "1"))
+                if processes < 1 or maximum < processes or minimum < 1:
+                    raise ValueError("database pool budget must cover every process")
+                maximum = maximum // processes
+                minimum = min(maximum, max(1, minimum // processes))
                 _pool = ConnectionPool(
                     conninfo=os.environ["DATABASE_URL"],
                     min_size=minimum,

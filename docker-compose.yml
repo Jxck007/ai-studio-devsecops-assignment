@@ -56,6 +56,8 @@ services:
       DATABASE_URL: postgresql://app_api:${APP_DB_PASSWORD}@postgres:5432/studio
       MAX_ACTIVE_JOBS_PER_USER: ${MAX_ACTIVE_JOBS_PER_USER:-3}
       MAX_QUEUE_LENGTH: ${MAX_QUEUE_LENGTH:-500}
+      # Budget is shared across API_PROCESSES; 2 x 15 maximum by default.
+      API_PROCESSES: ${API_PROCESSES:-2}
       DB_POOL_MAX: ${DB_POOL_MAX:-30}
       DB_POOL_MIN: ${DB_POOL_MIN:-20}
     healthcheck:

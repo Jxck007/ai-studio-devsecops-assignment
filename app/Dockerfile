@@ -9,8 +9,9 @@ RUN --mount=type=secret,id=pip_ca,required=false \
     if [ -f /run/secrets/pip_ca ]; then export PIP_CERT=/run/secrets/pip_ca; fi; \
     pip install --no-cache-dir -r requirements.txt
 COPY studio ./studio
+COPY api-entrypoint.sh ./api-entrypoint.sh
 RUN useradd --system --uid 10001 --no-create-home app
 USER 10001
 
 EXPOSE 8000
-CMD ["uvicorn", "studio.api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "/srv/api-entrypoint.sh"]

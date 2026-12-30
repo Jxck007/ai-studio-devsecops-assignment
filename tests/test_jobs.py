@@ -138,6 +138,27 @@ def main():
     finally:
         sql(f"UPDATE users SET credits_balance = {alice_balance} WHERE id = '{alice_id}'")
 
+    # 8. Internal Prometheus scrape retains aggregate HTTP/ledger counters across
+    # API processes plus one copy of global queue statistics.
+    status_metrics = subprocess.run(
+        ["docker", "compose", "exec", "-T", "api", "python", "-c",
+         "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics', timeout=10).read().decode())"],
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    ).stdout
+    def counter(name, *tags):
+        matches = [line for line in status_metrics.splitlines()
+                   if (line.startswith(name + "{") or line.startswith(name + " "))
+                   and all(tag in line for tag in tags)]
+        return sum(float(line.rsplit(" ",1)[-1]) for line in matches)
+    expect("HTTP 202 counter includes five successful POSTs",
+           counter("http_requests_total", 'method="POST"', 'route="/api/generate"', 'status="202"') >= 5)
+    expect("HTTP 402 and 429 counters include rejected POSTs",
+           counter("http_requests_total", 'method="POST"', 'route="/api/generate"', 'status="402"') >= 1
+           and counter("http_requests_total", 'method="POST"', 'route="/api/generate"', 'status="429"') >= 1)
+    expect("Global queue and worker gauges are exposed once",
+           sum(line.startswith("queue_length{") for line in status_metrics.splitlines()) == 1
+           and sum(line.startswith("workers_alive{") for line in status_metrics.splitlines()) == 1)
+
     print(f"\n{len(failures)} failure(s)")
     sys.exit(1 if failures else 0)
 
